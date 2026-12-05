@@ -11,6 +11,8 @@ export interface Extractor {
   analyze(text: string): Promise<PrefSuggestion[]>;
   /** Goal contact-approval: the model's view of one clause as a contact statement. Optional (older hosts). */
   contactSignal?(text: string): Promise<ContactSignal | null>;
+  /** Whether the model reads the message as making a safety warning less strict (classify.ts). Optional (older hosts). */
+  safetyLoosen?(text: string): Promise<boolean>;
 }
 
 /** Loads the model on first use; a failed load is retried on the next message. */
@@ -27,6 +29,9 @@ export function localExtractor(assets: AssetSource): Extractor {
     },
     async contactSignal(text) {
       return (await load()).contactSignal(text);
+    },
+    async safetyLoosen(text) {
+      return (await load()).safetyLoosen(text);
     },
   };
 }

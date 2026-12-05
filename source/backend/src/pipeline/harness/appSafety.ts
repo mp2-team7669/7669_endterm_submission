@@ -18,10 +18,12 @@
  * anything, and Rust refuses a looser value from chat as well.
  */
 import { formatEther, parseEther } from "viem";
+import { CHAINS } from "../../chain/config";
 import { recipientOrigin } from "../../contacts/fromChat";
-import type { Platform, SafetyKey } from "../../platform/types";
+import type { Platform, SafetyKey, WalletSummary } from "../../platform/types";
 import type { Issue } from "../../schemas/harness";
 import type { SafetyStatement } from "../prefs/safety";
+import { defaultAccountContext, DISPLAY_CURRENCIES, type SavedPreferences } from "./preferences";
 import type { SafetyWarningInput } from "./turn";
 
 export interface SafetySettings {
@@ -47,6 +49,16 @@ export const safetyLines = {
   /** Loosening is only for a Settings screen, which doesn't exist yet: PLACEHOLDER(safety-settings-ui). */
   looser: "You can't raise or turn off a warning from chat. You can add new warnings or lower a limit.",
   failed: "I couldn't save that setting right now, so nothing changed.",
+  /** A loosening waits for its confirm card (v2 app). */
+  confirmCard: "That makes a warning less strict, so I need your OK: confirm it on the card.",
+  pickCard: "Which warning? Pick it on the card. To raise the send limit, say e.g. 'warn me above 0.05 ETH'.",
+  allOff: "Your on/off warnings are already off. To raise the send limit, say e.g. 'warn me above 0.05 ETH'.",
+  limitOff: "The send warning can't be switched off, only raised, e.g. 'warn me above 0.05 ETH'.",
+  alreadyOff: "That warning is already off.",
+  changedMeanwhile: "Your safety settings changed since this card was shown, so nothing changed. Ask again if you still want it.",
+  expired: "This card has expired, so nothing changed. Ask again if you still want it.",
+  savedOff: (what: string) => `Saved: ${what}.`,
+  readFailed: "I couldn't read your settings right now.",
 };
 
 /** Soft warnings: shown word for word on the reply and the review card, never sent to the LLM. */
@@ -87,10 +99,77 @@ export async function displaySettings(platform: Platform): Promise<SafetySetting
   }
 }
 
+/**
+ * The reply to "what are my settings?": fixed lines built from the saved values, never sent to a model.
+ * Unreadable storage (locked) → one failure line, never defaults shown as if they were saved.
+ */
+export async function settingsText(platform: Platform, wallets: () => Promise<WalletSummary[]>, capEth: string): Promise<string> {
+  let safety: SafetySettings;
+  let saved: SavedPreferences;
+  try {
+    safety = await readSafetySettings(platform);
+    saved = (await platform.preferences?.get()) ?? {};
+  } catch {
+    return safetyLines.readFailed;
+  }
+  const currency = typeof saved.display_currency === "string" && DISPLAY_CURRENCIES.includes(saved.display_currency) ? saved.display_currency : "not set";
+  const network = typeof saved.default_network === "string" && Object.hasOwn(CHAINS, saved.default_network) ? CHAINS[saved.default_network]!.name : "not set";
+  const account = await defaultAccountContext(saved, wallets).catch(() => null);
+  const onOff = (on: boolean) => (on ? "on" : "off");
+  return [
+    "Your settings:",
+    `• Currency: ${currency}`,
+    `• Default network: ${network}`,
+    `• Default account: ${account ? `${account.from} (${account.wallet})` : "not set"}`,
+    `• Warn on sends above: ${safety.warnAboveWei === null ? "off" : `${ethText(safety.warnAboveWei)} ETH`}`,
+    `• Warn on new recipients: ${onOff(safety.warnNewRecipient)}`,
+    `• Always show full addresses: ${onOff(safety.alwaysFullAddress)}`,
+    `• Spending limit: sends above ${capEth} ETH are blocked`,
+    "You can add stricter warnings here.",
+  ].join("\n");
+}
+
+// ---- loosening, after the user's tap on a confirm card -----------------------------------------------------
+
+/** A loosening waiting for its confirm card: `valueJson` replaces `wasJson`. `label` is the card's fixed text. */
+export interface SafetyChange {
+  key: SafetyKey;
+  valueJson: string;
+  wasJson: string;
+  label: string;
+}
+
+const OFF_LABEL = { warn_new_recipient: "Warn on new recipients: on → off", always_full_address: "Always show full addresses: on → off" } as const;
+const OFF_SAVED = { warn_new_recipient: "I won't warn you about new recipients", always_full_address: "addresses are shortened again" } as const;
+
+/**
+ * The user confirmed a card: saved only if the setting still has the value the card showed (a change in
+ * Settings or another card meanwhile → nothing saved). Saved as "settings", the only source Rust lets
+ * loosen. Never throws.
+ */
+export async function confirmSafetyChange(platform: Platform, c: SafetyChange): Promise<{ ok: boolean; line: string }> {
+  const store = platform.safetyPreferences;
+  if (!store) return { ok: false, line: safetyLines.failed };
+  try {
+    const row = (await store.get()).find((r) => r.key === c.key);
+    if ((row ? row.valueJson : null) !== c.wasJson) return { ok: false, line: safetyLines.changedMeanwhile };
+    await store.set(c.key, c.valueJson, "settings");
+  } catch {
+    return { ok: false, line: safetyLines.failed };
+  }
+  if (c.key === "warn_above_wei") return { ok: true, line: safetyLines.savedLimit(ethText(BigInt(JSON.parse(c.valueJson) as string))) };
+  return { ok: true, line: safetyLines.savedOff(OFF_SAVED[c.key as keyof typeof OFF_SAVED]) };
+}
+
 // ---- applying what the user said ----------------------------------------------------------------------
 
-/** Applies the statements in order and returns their lines (each line once). Never throws. */
-export async function applySafetyStatements(platform: Platform, statements: readonly SafetyStatement[], capEth: string): Promise<string[]> {
+/**
+ * Applies the statements in order and returns their lines (each line once). Never throws.
+ * With `cards` (the v2 app, which shows confirm cards), a loosening becomes a card instead of a refusal,
+ * and nothing is saved for it: one option when it names its warning, every warning that is on when it
+ * doesn't ("stop warning me"). Without `cards` every loosening is refused.
+ */
+export async function applySafetyStatements(platform: Platform, statements: readonly SafetyStatement[], capEth: string, cards?: SafetyChange[][]): Promise<string[]> {
   const lines: string[] = [];
   const say = (l: string) => {
     if (!lines.includes(l)) lines.push(l);
@@ -117,8 +196,12 @@ export async function applySafetyStatements(platform: Platform, statements: read
   };
 
   for (const s of statements) {
-    if (s.kind === "loosen") {
+    if (s.kind === "loosen" && (s.what === "protection" || !cards)) {
       say(s.what === "protection" ? safetyLines.protection : safetyLines.looser);
+      continue;
+    }
+    if (s.kind === "loosen" && s.target === "warn_above_wei") {
+      say(safetyLines.limitOff);
       continue;
     }
     if (s.kind === "threshold_unit") {
@@ -129,6 +212,19 @@ export async function applySafetyStatements(platform: Platform, statements: read
     const cur = store ? await load() : null;
     if (!cur) {
       say(safetyLines.failed);
+      continue;
+    }
+    if (s.kind === "loosen") {
+      // Only an on/off warning gets here, and only with `cards` (handled above otherwise).
+      const keys = s.target ? [s.target as keyof typeof OFF_LABEL] : (Object.keys(OFF_LABEL) as (keyof typeof OFF_LABEL)[]);
+      const on = keys.filter((k) => cur[k === "always_full_address" ? "alwaysFullAddress" : "warnNewRecipient"]);
+      if (!on.length) {
+        say(s.target ? safetyLines.alreadyOff : safetyLines.allOff);
+        continue;
+      }
+      const options = on.filter((k) => !cards?.flat().some((c) => c.key === k)).map((key) => ({ key, valueJson: "false", wasJson: "true", label: OFF_LABEL[key] }));
+      if (options.length) cards?.push(options);
+      say(on.length > 1 ? safetyLines.pickCard : safetyLines.confirmCard);
       continue;
     }
     if (s.kind === "set_bool") {
@@ -144,7 +240,11 @@ export async function applySafetyStatements(platform: Platform, statements: read
     // set_threshold: raising a saved limit is loosening
     const was = cur.warnAboveWei;
     if (was !== null && s.wei > was) {
-      say(safetyLines.looser);
+      if (cards) {
+        const valueJson = JSON.stringify(s.wei.toString());
+        if (!cards.flat().some((c) => c.key === "warn_above_wei")) cards.push([{ key: "warn_above_wei", valueJson, wasJson: JSON.stringify(was.toString()), label: `Warn on sends above: ${ethText(was)} → ${ethText(s.wei)} ETH` }]);
+        say(safetyLines.confirmCard);
+      } else say(safetyLines.looser);
       continue;
     }
     if (was !== s.wei && !(await save("warn_above_wei", JSON.stringify(s.wei.toString())))) {

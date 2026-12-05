@@ -25,10 +25,28 @@ import { runHarnessTurn, type SafetyWarningInput } from "./turn";
 import { PawsHarnessV2, type TurnTraceStep } from "./turnV2";
 
 export interface PipelineAgent {
-  /** One message: `{ sessionId, messageId?, text, ctx? }`. Never throws. */
-  handleMessage(message: unknown): Promise<HarnessResponse>;
+  /** One message: `{ sessionId, messageId?, text, ctx? }`. Never throws unless aborted via signal. */
+  handleMessage(message: unknown, opts?: { signal?: AbortSignal }): Promise<HarnessResponse>;
   /** Bootstraps Tor and checks the models' attestation in the sidecar. Sends no prompt. */
   warm(): Promise<LlmStatus | null>;
+}
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Turn aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Turn aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export interface PipelineAgentOptions {
@@ -159,7 +177,7 @@ export function createPipelineAgentV2(opts: {
       throw e;
     }));
   return {
-    async handleMessage(message: unknown) {
+    async handleMessage(message: unknown, msgOpts?: { signal?: AbortSignal }) {
       const m = HarnessMessage.safeParse(message);
       const sessionId = m.success ? m.data.sessionId : "invalid";
       const messageId = (m.success ? m.data.messageId : undefined) ?? globalThis.crypto.randomUUID();
@@ -167,10 +185,17 @@ export function createPipelineAgentV2(opts: {
       lastIntentSnapshot = null;
       lastTraceSteps = [];
       contactCandidates = [];
+      const signal = msgOpts?.signal;
+      const turnTransport: LlmTransport = signal
+        ? {
+            complete: (req) => raceAbort(transport.complete(req), signal),
+          }
+        : transport;
       try {
-        const h = await load();
+        const h = await (signal ? raceAbort(load(), signal) : load());
+        if (signal?.aborted) throw new DOMException("Turn aborted", "AbortError");
         const useTaggerOnly = opts.taggerOnly ?? opts.transport === undefined;
-        const out = await h.handleTurn(opts.platform, transport, {
+        const out = await h.handleTurn(opts.platform, turnTransport, {
           sessionId: m.data.sessionId,
           messageId,
           text: m.data.text,
@@ -178,8 +203,12 @@ export function createPipelineAgentV2(opts: {
           ...(m.data.localModel ? { localModel: m.data.localModel } : {}),
           ...(opts.timezone ? { timezone: opts.timezone } : {}),
           ...(opts.onStage ? { onStage: opts.onStage } : {}),
+          ...(signal ? { signal } : {}),
+          onTraceStep: (step) => {
+            lastTraceSteps.push(step);
+          },
         });
-        lastTraceSteps = out.trace ?? [];
+        lastTraceSteps = out.trace ?? lastTraceSteps;
         lastIntentSnapshot = {
           result: useTaggerOnly
             ? {
@@ -194,6 +223,9 @@ export function createPipelineAgentV2(opts: {
         contactCandidates = h.data.takeCandidates();
         return out.response;
       } catch (e) {
+        if (signal?.aborted || (e instanceof Error && e.name === "AbortError")) {
+          throw e;
+        }
         const msg = e instanceof Error ? `${e.name}: ${cleanMessage(e.message)}` : "unknown";
         logger.error("v2 harness turn failed", { error: msg });
         return HarnessResponse.parse({

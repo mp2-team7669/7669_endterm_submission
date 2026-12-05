@@ -32,7 +32,7 @@
  */
 import { DbContacts } from "../../contacts/db";
 import { contactLines, recipientOrigin, type RecipientOrigin } from "../../contacts/fromChat";
-import { PendingContacts, type PendingContact } from "../../contacts/pending";
+import { PendingCards, PendingContacts, type PendingContact } from "../../contacts/pending";
 import type { Platform } from "../../platform/types";
 import { HarnessResponse, type HarnessContext, type LlmStatus, type LlmTransport } from "../../schemas/harness";
 import type { GuardResult } from "../../security/promptGuard";
@@ -52,8 +52,10 @@ export type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep };
 import { checkWholeMessage, GATE_MAX_CHARS } from "./appGate";
 import { AppMemory, type Collision, type MemoryValue } from "./appMemory";
 import { saveContact } from "./appContacts";
-import { applySafetyStatements, createSafetyWarnings, displaySettings } from "./appSafety";
-import { parseSafetyStatements } from "../prefs/safety";
+import { applySafetyStatements, confirmSafetyChange, createSafetyWarnings, displaySettings, safetyLines, settingsText, type SafetyChange } from "./appSafety";
+import { ASKS_QUESTION, asksForSettings, LOOSEN_CUE, MAY_LOOSEN, modelLoosening, parseSafetyStatements } from "../prefs/safety";
+import { limitLines, limitRequest, walletLimitEth, withWalletLimit, type LimitChange } from "./appLimit";
+import { asksForLimit, parseLimitRequest } from "../prefs/spendingLimit";
 import { isMetaRequest } from "./metaRequests";
 import { defaultAccountContext } from "./preferences";
 import { responses } from "./responses";
@@ -90,6 +92,10 @@ export const LIKELY_PHRASE_RULE = "security.likely_mnemonic";
 export const MISTYPED_PHRASE_RULE = "security.mistyped_mnemonic";
 /** The rule of a message blocked because it holds part of a recovery phrase, 8+ words (goal partial-seed-guard; no way around). */
 export const PARTIAL_PHRASE_RULE = "security.partial_mnemonic";
+/** "What are my settings?" answered from the saved values, with no LLM. */
+export const SETTINGS_READ_RULE = "settings.read";
+/** Audit rule of the reply to "set my spending limit to …" (a PIN card, or a fixed line). */
+export const LIMIT_RULE = "limit.from_chat";
 
 export interface AppTurn {
   response: HarnessResponse;
@@ -119,16 +125,27 @@ export type AppPrefEvent =
   | (PrefEvent & { inReply: boolean; note: string | null })
   | { type: "notice"; lines: string[]; inReply: false; note: string }
   /** A contact from chat waits for its approval card (goal contact-approval). Saved only by confirmContact. */
-  | { type: "contact_pending"; item: PendingContact; inReply: false; note: null };
+  | { type: "contact_pending"; item: PendingContact; inReply: false; note: null }
+  /** A safety warning made less strict from chat waits for its confirm card (v2). Saved only by confirmSafety. */
+  | { type: "safety_pending"; item: PendingSafetyCard; inReply: false; note: null }
+  /** A spending-limit change waiting for the PIN on its card (v2). The UI saves it through Rust; the agent never does. */
+  | { type: "limit_pending"; item: LimitChange & { id: string }; inReply: false; note: null };
 
 export type { PendingContact };
+
+/** One option: confirm or cancel. Several ("stop warning me"): the user picks one. */
+export interface PendingSafetyCard {
+  id: string;
+  createdAt: number;
+  options: SafetyChange[];
+}
 
 // Types the UI needs to render a turn (type-only: the main thread never bundles the pipeline).
 export type { HarnessContext, HarnessResponse, Issue, ReviewCard } from "../../schemas/harness";
 export type { AgentDraft } from "../orchestrator/draft";
 
 export interface AppAgent {
-  handleMessage(message: AppMessage): Promise<AppTurn>;
+  handleMessage(message: AppMessage, opts?: { signal?: AbortSignal }): Promise<AppTurn>;
   /** The current chat's session id. */
   sessionId(): string;
   /** Ends the chat: drops its pending request and the provider's questions and undo. Returns the new session id. */
@@ -146,6 +163,14 @@ export interface AppAgent {
   confirmContact(id: string, name?: string): Promise<{ ok: boolean; line: string }>;
   /** The user pressed Don't save. False if there was no such card. */
   dismissContact(id: string): boolean;
+  /**
+   * The user pressed Confirm on a safety card (`safety_pending`), with the option they picked (index,
+   * default 0). Saves only if the setting still has the value the card showed. A card saves at most
+   * once; an unknown, used or expired card, or an option it doesn't have, saves nothing.
+   */
+  confirmSafety(id: string, choice?: number): Promise<{ ok: boolean; line: string }>;
+  /** The user pressed Cancel. False if there was no such card. */
+  dismissSafety(id: string): boolean;
   /** Bootstraps Tor and checks attestation in the sidecar. Sends no prompt. */
   warm(): Promise<LlmStatus | null>;
   /** DEV ONLY: the classification the last turn actually used (v2), for the trace's intent row. */
@@ -502,6 +527,9 @@ export function createAppAgent(o: AppAgentOptions): AppAgent {
       return { ok: r.saved !== null, line: r.line };
     },
     dismissContact: (id) => pending.drop(id),
+    // The previous pipeline refuses loosening and never shows a safety card.
+    confirmSafety: async () => ({ ok: false, line: safetyLines.expired }),
+    dismissSafety: () => false,
     warm: () => agent.warm(),
   };
 }
@@ -570,8 +598,22 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   const savedFromChat = new Map<string, number>();
   let lastAppTrace: TurnTraceStep[] = [];
 
+  // The agent's checks see the sending wallet's own signed limit (appLimit.ts). Turns run one at a time
+  // (the queue below), so one turn's wallet is the only one; the limit is read once per wallet per turn.
+  let turnWallet: string | null = null;
+  let turnLimit: Promise<string | null> | null = null;
+  const forWallet = (wallet: string | null | undefined) => {
+    if ((wallet ?? null) === turnWallet && turnLimit) return;
+    turnWallet = wallet ?? null;
+    turnLimit = walletLimitEth(o.platform, turnWallet);
+  };
+  // Property access only, never spread: in the app the platform is a Comlink proxy whose methods are not own keys.
+  const config = async () => withWalletLimit(await o.platform.security.config(), await (turnLimit ?? Promise.resolve(null)));
+  const security = new Proxy(o.platform.security, { get: (t, k) => (k === "config" ? config : Reflect.get(t, k)) });
+  const agentPlatform = new Proxy(o.platform, { get: (t, k) => (k === "security" ? security : Reflect.get(t, k)) });
+
   const agent = createPipelineAgentV2({
-    platform: o.platform,
+    platform: agentPlatform,
     assets: o.assets,
     ...(o.transport ? { transport: o.transport } : {}),
     ...(o.wasmPaths ? { wasmPaths: o.wasmPaths } : {}),
@@ -584,6 +626,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   let current = newSessionId(newId);
   let queue: Promise<unknown> = Promise.resolve();
   const pending = new PendingContacts(newId);
+  const pendingSafety = new PendingCards<PendingSafetyCard>();
   // English words for the likely-phrase check, read once from the intent model's tokenizer. If it
   // can't be read the check still runs, without its typo rule.
   let english: Promise<ReadonlySet<string> | undefined> | null = null;
@@ -601,7 +644,9 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     return new Set([...(await glueWordsOnce()), ...rows.flatMap((c) => c.name.toLowerCase().split(/\s+/))]);
   };
 
-  async function turn(m: AppMessage): Promise<AppTurn> {
+  async function turn(m: AppMessage, signal?: AbortSignal): Promise<AppTurn> {
+    if (signal?.aborted) throw new DOMException("Turn aborted", "AbortError");
+    forWallet(m.ctx?.wallet);
     const t0 = Date.now();
     const msgId = newId();
     const rawText = m.text ?? "";
@@ -642,33 +687,85 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
         return { response: phraseResponse(m.sessionId, msgId, level, Date.now() - t0, partial), notes: [], recipientOrigin: null };
       }
     }
-    const safetyParsed = parseSafetyStatements(text);
+    // The model can't see saved settings, so a question about them is answered here. Checks failed → the turn blocks it.
+    if (asksForSettings(text)) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        lastAppTrace = preTrace;
+        const reply = await settingsText(o.platform, wallets, gate.cfg.policy.maxValueEth);
+        return { response: fixedAnswer(m.sessionId, msgId, SETTINGS_READ_RULE, reply, gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    // "What is my spending limit?": answered from the limit the checks use (the wallet's own, else the global).
+    // In the app (tagger-only) no intent classifier runs, so the model would otherwise answer it blind.
+    const limitWallet = async () => m.ctx?.wallet ?? (o.platform.preferences ? (await defaultAccountContext(await o.platform.preferences.get(), wallets).catch(() => null))?.wallet : null) ?? null;
+    if (asksForLimit(text)) {
+      const wallet = await limitWallet();
+      forWallet(wallet);
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, LIMIT_RULE, limitLines.current(gate.cfg.policy.maxValueEth, wallet), gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    // "Set my spending limit to 0.02 ETH": a PIN card, saved by the UI through Rust. Checks failed → the turn blocks it.
+    const limitReq = parseLimitRequest(text);
+    if (limitReq) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        const wallet = await limitWallet();
+        const r = await limitRequest(o.platform, limitReq, wallet);
+        if (r.card) emit({ type: "limit_pending", item: { ...r.card, id: newId() }, inReply: false, note: null });
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, LIMIT_RULE, r.line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    let safetyParsed = parseSafetyStatements(text);
+    // The patterns missed it, but the model may read it as a loosening ("tone down the alerts"): the whole
+    // message becomes one statement. The model can't tell "keep showing the full address" from "stop
+    // showing it", so the direction is code's: an on/off warning needs a loosening word (LOOSEN_CUE), an
+    // amount is compared with the saved limit, and only a card is kept (an "already off" goes to the turn).
+    let fromModel = false;
+    if (!safetyParsed.statements.length && o.extractor.safetyLoosen && MAY_LOOSEN.test(text) && !ASKS_QUESTION.test(text) && text.length <= GATE_MAX_CHARS) {
+      const loosen = await within(o.extractor.safetyLoosen(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS).catch(() => null);
+      const statement = loosen ? modelLoosening(text) : null;
+      if (statement && (statement.kind === "set_threshold" || LOOSEN_CUE.test(text))) {
+        safetyParsed = { ...safetyParsed, statements: [statement], remainder: "" };
+        fromModel = true;
+      }
+    }
     const safetyNotes: string[] = [];
     let turnText = text;
 
     if (safetyParsed.statements.length > 0 && text.length <= GATE_MAX_CHARS) {
       const tSafe0 = Date.now();
-      const gate = await checkWholeMessage(o.platform, text);
+      const gate = await checkWholeMessage(agentPlatform, text);
       if (gate.ok) {
-        const applied = await applySafetyStatements(o.platform, safetyParsed.statements, gate.cfg.policy.maxValueEth);
-        safetyNotes.push(...applied);
-        preTrace.push({
-          label: "App Safety · Inline safety preference updates",
-          ms: Date.now() - tSafe0,
-          category: "memory",
-          status: "ok",
-          failed: false,
-          summary: `${applied.length} rule(s) saved`,
-          input: safetyParsed.statements,
-          output: { applied, remainder: safetyParsed.remainder },
-        });
-        if (!safetyParsed.remainder) {
-          const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
-          const response = fixedAnswer(m.sessionId, msgId, "safety.from_chat", applied.join("\n"), gate, Date.now() - t0);
-          lastAppTrace = preTrace;
-          return { response, notes: [], recipientOrigin: null, fullAddress };
+        const cards: SafetyChange[][] = [];
+        const applied = await applySafetyStatements(o.platform, safetyParsed.statements, gate.cfg.policy.maxValueEth, cards);
+        // Nothing was saved for a loosening, so dropping its line is safe; the turn answers the message as before.
+        const untrusted = fromModel && !cards.length && safetyParsed.statements[0]?.kind === "loosen";
+        if (!untrusted) {
+          safetyNotes.push(...applied);
+          for (const options of cards) emit({ type: "safety_pending", item: pendingSafety.put({ id: newId(), createdAt: Date.now(), options }), inReply: false, note: null });
+          preTrace.push({
+            label: "App Safety · Inline safety preference updates",
+            ms: Date.now() - tSafe0,
+            category: "memory",
+            status: "ok",
+            failed: false,
+            summary: `${applied.length} rule(s) saved`,
+            input: safetyParsed.statements,
+            output: { applied, remainder: safetyParsed.remainder },
+          });
+          if (!safetyParsed.remainder) {
+            const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
+            const response = fixedAnswer(m.sessionId, msgId, "safety.from_chat", applied.join("\n"), gate, Date.now() - t0);
+            lastAppTrace = preTrace;
+            return { response, notes: [], recipientOrigin: null, fullAddress };
+          }
+          turnText = safetyParsed.remainder;
         }
-        turnText = safetyParsed.remainder;
       }
     }
 
@@ -681,14 +778,38 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     if (!ctx && o.platform.preferences) {
       ctx = await defaultAccountContext(await o.platform.preferences.get(), wallets).catch(() => null);
     }
+    forWallet(ctx?.wallet);
 
-    const response = await agent.handleMessage({
-      sessionId: m.sessionId,
-      messageId: msgId,
-      text: turnText,
-      ...(ctx ? { ctx } : {}),
-      ...(m.localModel ? { localModel: m.localModel } : {}),
-    });
+    lastAppTrace = [...preTrace];
+    if (signal?.aborted) {
+      early.delete(turnText);
+      throw new DOMException("Turn aborted", "AbortError");
+    }
+
+    let response: HarnessResponse;
+    try {
+      response = await agent.handleMessage(
+        {
+          sessionId: m.sessionId,
+          messageId: msgId,
+          text: turnText,
+          ...(ctx ? { ctx } : {}),
+          ...(m.localModel ? { localModel: m.localModel } : {}),
+        },
+        signal ? { signal } : undefined,
+      );
+    } catch (e) {
+      if (signal?.aborted || (e instanceof Error && e.name === "AbortError")) {
+        early.delete(turnText);
+        lastAppTrace = [...preTrace, ...(agent.lastTrace?.() ?? [])];
+      }
+      throw e;
+    }
+    if (signal?.aborted) {
+      early.delete(turnText);
+      lastAppTrace = [...preTrace, ...(agent.lastTrace?.() ?? [])];
+      throw new DOMException("Turn aborted", "AbortError");
+    }
     // Contacts from chat wait for their approval card (goal contact-approval): saved only by confirmContact.
     const newCandidates = agent.takeContactCandidates();
     for (const c of newCandidates) {
@@ -760,8 +881,8 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   }
 
   return {
-    handleMessage(message) {
-      const run = queue.then(() => turn(message));
+    handleMessage(message, opts) {
+      const run = queue.then(() => turn(message, opts?.signal));
       queue = run.catch(() => {});
       return run;
     },
@@ -770,6 +891,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       agent.reset(current);
       prefs.reset();
       pending.clear();
+      pendingSafety.clear();
       savedFromChat.delete(current);
       lastAppTrace = [];
       current = newSessionId(newId);
@@ -792,6 +914,11 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       return { ok: r.saved !== null, line: r.line };
     },
     dismissContact: (id) => pending.drop(id),
+    async confirmSafety(id, choice = 0) {
+      const option = pendingSafety.take(id)?.options[choice];
+      return option ? confirmSafetyChange(o.platform, option) : { ok: false, line: safetyLines.expired };
+    },
+    dismissSafety: (id) => pendingSafety.drop(id),
     warm: () => agent.warm(),
     lastIntent: () => agent.lastIntent(),
     lastTrace: () => lastAppTrace,

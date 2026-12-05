@@ -311,13 +311,20 @@ export class PawsHarnessV2 {
       timezone?: string;
       localModel?: string;
       onStage?: (stage: string) => void;
+      signal?: AbortSignal;
+      onTraceStep?: (step: TurnTraceStep) => void;
     },
   ): Promise<HarnessTurnOutputV2> {
     const trace: TurnTraceStep[] = [];
     const recordTrace = (step: TurnTraceStep) => {
       trace.push(step);
+      input.onTraceStep?.(step);
+    };
+    const checkAborted = () => {
+      if (input.signal?.aborted) throw new DOMException("Turn aborted", "AbortError");
     };
     const stage = (s: string) => {
+      checkAborted();
       try {
         input.onStage?.(s);
       } catch {
@@ -327,6 +334,7 @@ export class PawsHarnessV2 {
     stage("Loading accounts, contacts & local state");
     const tData0 = performance.now();
     await this.data.refresh(platform, input.ctx);
+    checkAborted();
     const activeAcct = this.data.getActiveAccount();
     recordTrace({
       label: "Local workspace snapshot (accounts, contacts, history, schedules, pause)",
@@ -346,6 +354,7 @@ export class PawsHarnessV2 {
       },
     });
     const out = await this.handleTurnOnData(platform, llm, input, recordTrace, stage);
+    checkAborted();
     const problems = await this.data.flush();
     if (!problems.length) return { ...out, trace };
     recordTrace({

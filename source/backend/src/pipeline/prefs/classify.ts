@@ -40,7 +40,13 @@ export const PREF_LABELS_SPLIT = [
   "scheduled_job",
   "none",
 ] as const;
-export type PrefLabel = (typeof PREF_LABELS)[number] | (typeof PREF_LABELS_SPLIT)[number];
+/**
+ * The shipped model (2026-11-29) adds safety_loosen before none: a message asking to make one of the
+ * safety warnings less strict or off. It is never a preference (analyze drops it); the app only uses it
+ * to offer a confirm card (safetyLoosen).
+ */
+export const PREF_LABELS_SAFETY = [...PREF_LABELS_SPLIT.slice(0, -1), "safety_loosen", "none"] as const;
+export type PrefLabel = (typeof PREF_LABELS)[number] | (typeof PREF_LABELS_SPLIT)[number] | (typeof PREF_LABELS_SAFETY)[number];
 
 /** Labels about contacts: never a preference. */
 export const isContactLabel = (l: string): boolean => l === "contact" || l === "contact_add" || l === "contact_change";
@@ -51,6 +57,9 @@ export interface ContactSignal {
   kind: "add" | "change";
   margin: number;
 }
+
+/** Chosen on hand-written held-out prompts (2026-11-29): 32/35 caught, 1/26 false triggers. */
+export const SAFETY_LOOSEN_MARGIN = 0.2;
 
 /** Longest message classified, as in the training schema (text maxLength 500). */
 export const MAX_PREF_TEXT = 500;
@@ -107,7 +116,7 @@ export interface PreferencePrediction {
 export class PrefModel {
   private constructor(
     private readonly lexical: LexicalModel,
-    /** PREF_LABELS or PREF_LABELS_SPLIT, as the file says. */
+    /** PREF_LABELS, PREF_LABELS_SPLIT or PREF_LABELS_SAFETY, as the file says. */
     readonly labels: readonly PrefLabel[],
     readonly version: string,
     readonly threshold: number,
@@ -117,8 +126,8 @@ export class PrefModel {
   /** Checks a parsed pref_svm.json; throws if it does not match what this code scores. */
   static fromFile(raw: unknown): PrefModel {
     const f = PrefModelFile.parse(raw);
-    const labels = [PREF_LABELS, PREF_LABELS_SPLIT].find((set) => JSON.stringify(f.lexical.labels) === JSON.stringify(set));
-    if (!labels) throw new Error("pref_svm.json: labels differ from PREF_LABELS and PREF_LABELS_SPLIT");
+    const labels = [PREF_LABELS, PREF_LABELS_SPLIT, PREF_LABELS_SAFETY].find((set) => JSON.stringify(f.lexical.labels) === JSON.stringify(set));
+    if (!labels) throw new Error("pref_svm.json: labels differ from PREF_LABELS, PREF_LABELS_SPLIT and PREF_LABELS_SAFETY");
     if (JSON.stringify(f.patterns) !== JSON.stringify(PREF_NORMALISERS)) throw new Error("pref_svm.json: normalisers differ from the ones in code");
     return new PrefModel(new LexicalModel(f.lexical), labels, f.model_version, f.threshold, f.min_margin);
   }
@@ -143,6 +152,15 @@ export class PrefModel {
       accepted: label !== "none" && s[top]! >= this.threshold && margin >= this.minMargin,
       model_version: this.version,
     };
+  }
+
+  /**
+   * Whether the model reads the message as making a safety warning less strict. Its own margin, not
+   * min_margin: a yes only offers a confirm card, which the user can cancel. False for older models.
+   */
+  safetyLoosen(text: string): boolean {
+    const p = this.classify(text);
+    return p !== null && p.label === "safety_loosen" && p.margin >= SAFETY_LOOSEN_MARGIN;
   }
 
   /** The message as a contact statement, if the model accepts it as one; null otherwise. */
