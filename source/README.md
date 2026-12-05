@@ -184,11 +184,18 @@ Node ≥ 24.5 and pnpm are required (see [source/package.json](../source/package
 cd source
 pnpm bootstrap          # OS setup (PowerShell on Windows, bash elsewhere); runs before any install
 pnpm install            # also runs the environment doctor
+cp .env.example .env.local   # the PAWS Routstr node's URL and public key (public values, no secrets)
 pnpm dev                # starts the desktop app
 pnpm test               # unit tests in every package
 pnpm harness            # drive the agent pipeline from a terminal
 pnpm paws help          # security CLI: test or attack individual pipeline steps
 ```
+
+**Model access.** PAWS reads its settings from `source/.env.local` (gitignored). `.env.example` holds only the
+node's URL and public key. The node answers only requests paid with a zkAPI note, deposited on Sepolia with test ETH:
+`pnpm harness zkapi deposit <wallet>`, then `pnpm harness zkapi status`. Everything that needs no model works
+without a note: balances, reads answered by code, masking, Prompt Guard, the alignment check, review cards and
+signing.
 
 The tests and evaluation scripts import from `source/backend`, so they are run from that folder:
 
