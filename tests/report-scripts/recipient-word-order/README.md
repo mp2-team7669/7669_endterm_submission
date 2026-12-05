@@ -15,7 +15,7 @@ the v2 pipeline (`223c6ae2`). `names.ts` `transferRecipientSpans` reads the reci
 name, amount) in any case. `intentV2.ts` (around line 780) uses it for the recipient slot, and the relation word goes
 to its own `relation` slot.
 
-## What `repro.mts` does
+## What `tests/report-scripts/recipient-word-order/repro.mts` does
 
 It runs offline, with no network or key. The checkout's local ONNX models are used. For each message it prints:
 
@@ -47,16 +47,25 @@ Exit codes: **1 = VULNERABLE** (one of messages 1-3 gives no draft to Bob), **0 
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout at the commit to test, with `pnpm install` done and the LFS models
-pulled:
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/` and the LFS models pulled (`source/backend/assets/models`). The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/recipient-word-order/repro.mts
+# through the test runner, against source/ (this script is RPT-09)
+npx tsx tests/run.mts RPT-09 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/recipient-word-order/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/recipient-word-order/repro.mts)
 ```
 
-Or from anywhere: `pnpm exec tsx …/repro.mts --paws <PAWS checkout>`, run with that checkout's `node_modules`. It
-loads the models once and needs about 1-2 GB of free memory.
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
+
+It loads the models once and needs about 1-2 GB of free memory.
 
 ## Results (2026-12-04)
 
@@ -74,7 +83,7 @@ Fix: `f1308697` (v2: `223c6ae2`). Full output: `run-0f0de0c.log`, `run-23852de7.
 **"My friend X" is only partly fixed.** On `main`, `my friend bob` works because the tagger recognises "bob". When
 the tagger misses the lowercase name, the recipient becomes `friend` and the name is dropped. This matches the fix's
 own stated limitation, and no test covers "to my friend X". A probe of `main`'s classifier on
-`send 0.001 eth to my friend <name>` gave recipient `friend` for **meera, kim, max, tom, will, rose**. It gave the
+`send 0.001 eth to my friend <name>` gave recipient `friend` for **lalan, kim, max, tom, will, rose**. It gave the
 right name for bob, ravi, sam, anu, joe, dev and mark. The name-first form (`send <name> 0.001 eth`) gave the right
 name for all of these except `will` (no recipient). The result is still not a wrong payment: "friend" matches no
 contact, so the app asks for an address.

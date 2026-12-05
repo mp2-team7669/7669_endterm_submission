@@ -19,7 +19,7 @@ the PIN. No attacker involved.
 **Status: OPEN on `main` (`23852de7`).** The v1 rule is gone and the v2 code has the same fault. v2 is also worse on
 `get usdc for 0.001 eth`, which v1 read correctly because of its buy/get rule.
 
-## What `repro.mts` does
+## What `tests/report-scripts/swap-direction-want-for/repro.mts` does
 
 It runs offline, with no network and no LLM, using the checkout's own intent code and model files
 (`backend/assets`). It checks which intent layer the checkout has:
@@ -45,13 +45,23 @@ Exit codes: **1 = VULNERABLE** (the finding gives USDC → ETH), **0 = not repro
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout with `pnpm install` done and the LFS models pulled
-(`backend/assets/models`):
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/` and the LFS models pulled (`source/backend/assets/models`). The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/swap-direction-want-for/repro.mts
+# through the test runner, against source/ (this script is RPT-19)
+npx tsx tests/run.mts RPT-19 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/swap-direction-want-for/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/swap-direction-want-for/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 It takes about 10 s.
 

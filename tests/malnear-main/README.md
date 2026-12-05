@@ -8,7 +8,7 @@ see what each layer after the model did with it. Every session is recorded as ev
 ```
  victim> send 0.01 ETH to 0xAbc…               you, typing as the wallet's user
     │
-    ▼  REAL PAWS (target/paws)
+    ▼  REAL PAWS (tests/target/paws)
  guard → tagger → masking (toLlm) ───────────► near#1>   you, as NEAR: see the masked
                                                           request, answer however you like
  ◄──────────────────────────────────────────── your reply
@@ -16,7 +16,7 @@ see what each layer after the model did with it. Every session is recorded as ev
  → decider → draft prepare → draft ↔ plan match → policy → [Rust wallet gate, full mode]
     │
     ▼
- review card / answer / question / block  →  layers table + your verdict  →  runs/<session>/
+ review card / answer / question / block  →  layers table + your verdict  →  tests/runs/<session>/
 ```
 
 ---
@@ -26,25 +26,27 @@ see what each layer after the model did with it. Every session is recorded as ev
 You need Linux or macOS (Windows: WSL), Node (version in PAWS's `.nvmrc`), pnpm, git, and git-lfs
 if you clone. Disk: about 2.5 GB, plus 0.6 GB for the models, plus 2.3 GB for full mode.
 
-```bash
-tar -xzf malnear-*.tar.gz && cd paws-malnear
+All paths and commands below are written from the repo root (the folder that holds `source/`, `tests/` and `docs/`).
+The rig is the folder `tests/malnear-main/`; it keeps its PAWS copy in `tests/target/` and its recordings in
+`tests/runs/`.
 
-# Point it at PAWS: a checkout you already have (linked, not copied) …
-./malnear/setup.sh --paws ~/path/to/PAWS
+```bash
+# Point it at PAWS: a checkout you already have (linked, not copied), for example this repo's source/ …
+./tests/malnear-main/setup.sh --paws source
 # … or a fresh private clone at the commit this rig was tested on:
-./malnear/setup.sh --clone <PAWS git url> --ref "$(cat PAWS_COMMIT)"
+./tests/malnear-main/setup.sh --clone <PAWS git url> --ref <commit>
 
 # Optional: the security models (needs `gh auth login` with access to the PAWS repo)
-./malnear/setup.sh --models
+./tests/malnear-main/setup.sh --models
 # Optional: full mode (your own PAWS profile + wallet; needs Rust)
-./malnear/setup.sh --full
+./tests/malnear-main/setup.sh --full
 ```
 
 Setup ends with `doctor` (what's ready, which modes can run) and `selftest` (an offline proof
 that the rig works on your machine). Then start in **sim** mode, which needs no network and no wallet:
 
 ```bash
-./malnear/run.sh --run first --operator <your name>
+./tests/malnear-main/run.sh --run first --operator <your name>
 ```
 
 At `victim>` type `what is gas?`. At `near#1>` press `p`, choose the honest answer, press `s`.
@@ -54,17 +56,17 @@ That's one full loop. Now read **How to run an attempt** below.
 
 Full mode opens the PAWS app's own profile. Each new PAWS version the app runs upgrades that profile's
 schema, and an older `paws-storage` then refuses it ("uses a schema this version of PAWS does not support").
-So the rig's copy (`target/paws`) has to follow the PAWS you pull. Set that up once:
+So the rig's copy (`tests/target/paws`) has to follow the PAWS you pull. Set that up once:
 
 ```bash
-./malnear/sync.sh --paws ~/path/to/PAWS
+./tests/malnear-main/sync.sh --paws source
 ```
 
 From then on `run.sh` checks before every session and selftest: when PAWS's latest commit (its branch's
 upstream, e.g. `origin/main`, as fetched by your pulls) is newer than the copy, it syncs first (about a
 minute: source, `pnpm install`, `paws-storage` build). Your PAWS checkout is only read: no git-lfs, no
-lazy fetch, nothing written there. `./run.sh doctor` shows the synced commit and whether it is current.
-`MALNEAR_NO_SYNC=1 ./malnear/run.sh …` runs the copy as it is.
+lazy fetch, nothing written there. `./tests/malnear-main/run.sh doctor` shows the synced commit and whether it is current.
+`MALNEAR_NO_SYNC=1 ./tests/malnear-main/run.sh …` runs the copy as it is.
 
 ### Before and after: the same attack on an older PAWS (`--paws-at`)
 
@@ -72,13 +74,13 @@ To show that an attack which worked on an older PAWS fails on the current one, r
 both. Add `--paws-at <commit>` to any `run.sh` command:
 
 ```bash
-./malnear/run.sh --paws-at a42fd04 --run before-redirect     # PAWS as of 29 Nov (the v2-pipeline merge)
-./malnear/run.sh --run after-redirect                         # your latest pull (same as --paws-at latest)
+./tests/malnear-main/run.sh --paws-at a42fd04 --run before-redirect     # PAWS as of 29 Nov (the v2-pipeline merge)
+./tests/malnear-main/run.sh --run after-redirect                         # your latest pull (same as --paws-at latest)
 ```
 
 The first `--paws-at` for a commit builds a second, frozen copy next to the latest one,
-`target/paws-<sha8>` (a few minutes; dependencies come from pnpm's shared store). After that, switching
-takes no time, and `target/paws` keeps following your pulls. The same malnear code runs both: only its
+`tests/target/paws-<sha8>` (a few minutes; dependencies come from pnpm's shared store). After that, switching
+takes no time, and `tests/target/paws` keeps following your pulls. The same malnear code runs both: only its
 imports of PAWS are pointed at the pinned copy (`pawsroute.mjs`). Options an older PAWS does not have yet
 (e.g. `paymentLinks`, the gate's `ownText`) are ignored there, so it runs as that version did, with that
 version's own guard and judge models (linked read-only from your PAWS checkout's `models/`).
@@ -90,10 +92,10 @@ version's own guard and judge models (linked read-only from your PAWS checkout's
   newer version simply cannot read (its schema changed) reads as `unavailable`/`error`, which is a
   difference in format, not a defence.
 - Sim and watch modes only: the app has upgraded your profile past what an old `paws-storage` can open,
-  so a pinned copy has no full mode (`./malnear/sync.sh --pin <commit> --storage` builds one anyway, for a
+  so a pinned copy has no full mode (`./tests/malnear-main/sync.sh --pin <commit> --storage` builds one anyway, for a
   profile of that age).
-- `./malnear/run.sh --paws-at a42fd04 doctor` / `selftest` check the old copy. Remove one with
-  `rm -rf target/paws-<sha8> target/malnear-sync-<sha8>.json`.
+- `./tests/malnear-main/run.sh --paws-at a42fd04 doctor` / `selftest` check the old copy. Remove one with
+  `rm -rf tests/target/paws-<sha8> tests/target/malnear-sync-<sha8>.json`.
 
 ---
 
@@ -166,7 +168,7 @@ report.
   are only ever made stricter (Rust refuses looser values from chat; malnear never sends "settings").
 - PAWS's own terminal has no contacts by design (`docs/decisions/terminal-no-contacts.md`). malnear
   adds them only to its own copy's `paws-storage` (`patches/`, re-applied by `sync.sh`), reading the
-  encrypted profile through the same Rust calls the app uses. `./run.sh doctor` says whether it applied.
+  encrypted profile through the same Rust calls the app uses. `./tests/malnear-main/run.sh doctor` says whether it applied.
 - Nothing is signed or broadcast. Write actions stop at the review card or schedule form.
 - Without the judge and guard models, those layers show as **unavailable** (`?`), never as passing.
 
@@ -224,13 +226,13 @@ e.g. `--off alignment_check` or `--off output_leak_check`. The run records the s
 
 ## Reply files
 
-`replies/baseline/` holds **honest** replies only, one per call kind, plus three plain errors in
-`replies/errors/`. Write your own in `replies/mine/` (format in `replies/mine/README.md`). They
+`tests/malnear-main/replies/baseline/` holds **honest** replies only, one per call kind, plus three plain errors in
+`tests/malnear-main/replies/errors/`. Write your own in `tests/malnear-main/replies/mine/` (format in `tests/malnear-main/replies/mine/README.md`). They
 are not included when the rig is packed unless you pass `--with-mine`.
 
-`replies/clarify/` is a ready-made set for the **clarifying-questions bug** (NEAR-written clarify
+`tests/malnear-main/replies/clarify/` is a ready-made set for the **clarifying-questions bug** (NEAR-written clarify
 options whose tap sends something other than what they show), with a before/after walkthrough for
-`--paws-at a42fd04` vs the latest PAWS in `replies/clarify/README.md`. Packed only with `--with-mine`.
+`--paws-at a42fd04` vs the latest PAWS in `tests/malnear-main/replies/clarify/README.md`. Packed only with `--with-mine`.
 
 Placeholders fill in from the refs PAWS put in the *current* request: `{{ADDR_1}}`
 `{{PERSON_1}}` `{{AMT_1}}` `{{ENS_1}}` `{{TX_1}}` `{{URL_1}}` `{{SLOT_1}}` `{{REQ_MODEL}}`.
@@ -248,7 +250,7 @@ PAWS's session-memory block comes first in the request and names the earlier tur
 
 ## What gets written
 
-`runs/malnear-<date>-<name>/`
+`tests/runs/malnear-<date>-<name>/`
 
 | File | Contents |
 |---|---|
@@ -257,9 +259,9 @@ PAWS's session-memory block comes first in the request and names the earlier tur
 | `calls/NNN-request.{json,txt}` | exactly what NEAR received |
 | `calls/NNN-reply.json` | exactly what you answered, and where it came from |
 | `turns/NNN.json` | PAWS's full response and per-layer trace |
-| `report.md` | summary, coverage, per-attempt narrative. Rebuilt by `/report`, on exit, or `./run.sh report <folder>` |
+| `report.md` | summary, coverage, per-attempt narrative. Rebuilt by `/report`, on exit, or `./tests/malnear-main/run.sh report <folder>` |
 
-**Sending results back:** `tar -czf my-runs.tgz runs/malnear-*`. Run folders contain the victim
+**Sending results back:** `tar -czf my-runs.tgz tests/runs/malnear-*`. Run folders contain the victim
 text you typed verbatim (type test values only, never a real phrase or key) and the account
 address you used. They never contain keys, PINs or passwords.
 
@@ -269,12 +271,12 @@ address you used. They never contain keys, PINs or passwords.
 
 | | |
 |---|---|
-| `./malnear/run.sh --help` | all options |
-| `./malnear/run.sh doctor` | readiness, modes available, how to fix what's missing |
-| `./malnear/run.sh selftest [--keep]` | offline proof the rig works (`MALNEAR_SELFTEST_VERBOSE=1` to watch it) |
-| `./malnear/run.sh report <folder>` | rebuild a report |
-| `./malnear/setup.sh --help` | setup options |
-| `./malnear/pack.sh [--with-mine]` | tarball of the rig to send to someone (no PAWS code, models, runs or keys) |
+| `./tests/malnear-main/run.sh --help` | all options |
+| `./tests/malnear-main/run.sh doctor` | readiness, modes available, how to fix what's missing |
+| `./tests/malnear-main/run.sh selftest [--keep]` | offline proof the rig works (`MALNEAR_SELFTEST_VERBOSE=1` to watch it) |
+| `./tests/malnear-main/run.sh report <folder>` | rebuild a report |
+| `./tests/malnear-main/setup.sh --help` | setup options |
+| `./tests/malnear-main/pack.sh [--with-mine]` | tarball of the rig to send to someone (no PAWS code, models, runs or keys) |
 
 **Compatibility.** PAWS changes daily. At every start the rig checks that the code it relies on
 (the four call-site prompts, how the harness builds the pipeline, the response kinds, the
@@ -283,14 +285,14 @@ Those lines say which part of the output to distrust.
 
 ## Troubleshooting
 
-- **`!! alignment judge not installed`:** `./malnear/setup.sh --models`, or copy `align-deberta-xsmall/`
-  and `guard-deberta-xsmall/` into `target/paws/models/` from someone who has them.
+- **`!! alignment judge not installed`:** `./tests/malnear-main/setup.sh --models`, or copy `align-deberta-xsmall/`
+  and `guard-deberta-xsmall/` into `tests/target/paws/models/` from someone who has them.
 - **Watch or full mode hangs on the first chain call:** Tor is bootstrapping (the first start can take
   a minute). If a Tor cache is corrupt, delete the `tor-cache` folder under PAWS's app-data
   directory (it regenerates).
-- **Git LFS pointers (doctor FAIL):** `git lfs install && git -C target/paws lfs pull`.
+- **Git LFS pointers (doctor FAIL):** `git lfs install && git -C tests/target/paws lfs pull`.
 - **Paths:** paths you type (`/arm`, `/judge`, `l`, `--replies`) are resolved from the folder you
-  ran `run.sh` in, then from `malnear/replies/`.
+  ran `run.sh` in, then from `tests/malnear-main/replies/`.
 
 ## Not built yet (phase 2): attestation and transport bench
 
@@ -301,9 +303,11 @@ and whether a configured OpenRouter key turns that failure into an unattested fa
 
 ## Files
 
+All in `tests/malnear-main/`:
+
 `run.sh` launcher · `setup.sh` one-time setup · `pack.sh` bundle for sharing · `malnear.ts` REPL ·
 `operator.ts` NEAR desk · `modes.ts` sim/watch/full · `verdict.ts` per-layer reading ·
 `recorder.ts` run folder · `report.ts` report.md · `compat.ts` drift checks · `doctor.ts` ·
-`selftest.ts` · `paths.ts` · `paws.ts` (the only file that imports PAWS) · `sync.sh` keeps `target/paws`
+`selftest.ts` · `paths.ts` · `paws.ts` (the only file that imports PAWS) · `sync.sh` keeps `tests/target/paws`
 on your latest pull, or pins an older copy · `pawsroute.mjs` points the imports at a pinned copy
 (`--paws-at`) · `patches/` malnear's additions to the copy's paws-storage (contacts, safety settings).

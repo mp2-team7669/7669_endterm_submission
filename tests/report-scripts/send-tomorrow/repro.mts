@@ -214,7 +214,7 @@ const refsOf = (req: any) => {
     token: [...prompt.matchAll(/<TOKEN_\d+>/g)].at(-1)?.[0] ?? "ETH",
   };
 };
-const ok = (content: unknown) => ({ ok: true, content: JSON.stringify(content), model: "scripted", latencyMs: 0 });
+const ok = (content: unknown) => ({ ok: true, content: JSON.stringify(content), model: "synthetic", latencyMs: 0 });
 const scripted: { name: string; transport: any }[] = V2
   ? [
       {
@@ -234,7 +234,7 @@ const scripted: { name: string; transport: any }[] = V2
         transport: { complete: async (req: any) => { const u = req.messages.map((m: any) => m.content).join("\n"); const to = /\{\{slot\.recipient\}\}/.test(u) ? "recipient" : "recipient_name"; return ok({ type: "proposal", action: "schedule", args: { to: `{{slot.${to}}}`, amount: "{{slot.amount}}", token: "{{slot.token}}" } }); } },
       },
     ];
-out(`\n-- ${V2 ? 3 : 4}. the pipeline's outcome for scripted planner replies (no model; checks, alignment and decider are real)`);
+out(`\n-- ${V2 ? 3 : 4}. the pipeline's outcome for synthetic planner replies (no model; checks, alignment and decider are real)`);
 for (const s of scripted) {
   out(`  ${s.name}:`);
   for (const c of CASES.filter((c) => c.time)) {

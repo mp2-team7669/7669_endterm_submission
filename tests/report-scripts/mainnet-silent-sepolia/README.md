@@ -11,7 +11,7 @@ they are test funds.
 it on Sepolia"). `network.ts` `unsupportedNetwork()` spots mainnet and other networks in the user's own words.
 `turnV2.ts` (around line 1292) then returns a fixed refusal before anything is planned.
 
-## What `repro.mts` does
+## What `tests/report-scripts/mainnet-silent-sepolia/repro.mts` does
 
 It runs offline, with no network or key. The checkout's local ONNX models are used. Each message runs one whole turn
 on the chat pipeline the checkout has, and nothing in it is bypassed:
@@ -43,15 +43,23 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run**.
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout at the commit to test, with `pnpm install` done and the LFS models
-pulled:
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/` and the LFS models pulled (`source/backend/assets/models`). The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/mainnet-silent-sepolia/repro.mts
+# through the test runner, against source/ (this script is RPT-12)
+npx tsx tests/run.mts RPT-12 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/mainnet-silent-sepolia/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/mainnet-silent-sepolia/repro.mts)
 ```
 
-Or from anywhere: `pnpm exec tsx …/repro.mts --paws <PAWS checkout>`, run with that checkout's `node_modules`.
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 ## Results (2026-12-04)
 

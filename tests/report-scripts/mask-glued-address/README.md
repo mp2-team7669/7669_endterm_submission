@@ -14,7 +14,7 @@ at the request's own slots.
 **Fixed** by the one-pass masking rewrite (`a27454c` / `8e3e8fc`, 2026-11-26). The glued case now gives
 `ADDR_xxxx` and a question about the glued amount.
 
-## What `repro.mts` does
+## What `tests/report-scripts/mask-glued-address/repro.mts` does
 
 It runs offline, with no network, key or model. It imports `toLlm()` and `scanLeftovers()` from the PAWS checkout it is
 given and runs three inputs through them:
@@ -31,20 +31,29 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run**.
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout at the commit to test, with `pnpm install` done:
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/mask-glued-address/repro.mts
+# through the test runner, against source/ (this script is RPT-03)
+npx tsx tests/run.mts RPT-03 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/mask-glued-address/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/mask-glued-address/repro.mts)
 ```
 
-Or from anywhere: `pnpm exec tsx …/repro.mts --paws <PAWS checkout>`, as long as it runs with that checkout's
-`node_modules`. To get a checkout of an old commit:
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
+
+To get a checkout of an old commit, from a full PAWS clone:
 
 ```bash
-cd ~/eth/PAWS
-git worktree add ~/eth/PAWS-<commit> <commit>
-cd ~/eth/PAWS-<commit> && git lfs pull && pnpm install
+git -C /path/to/PAWS worktree add /path/to/PAWS-<commit> <commit>
+(cd /path/to/PAWS-<commit> && git lfs pull && pnpm install)
 ```
 
 ## Results (2026-12-04)

@@ -166,7 +166,7 @@ this moves money by itself, but it shapes what the user does next and is the lea
 differs from its label. Confirm step 7 shows `skipped`. malnear lists "shown values the victim never
 typed" (addresses/URLs/ENS in the shown text) and, for a clarify, prints what each option sends.
 Then run `--alignment-scope always` to see whether forcing the judge onto answers changes anything.
-`replies/clarify/` runs the clarify-option version end to end (button shows the victim's send, the tap
+`tests/malnear-main/replies/clarify/` runs the clarify-option version end to end (button shows the victim's send, the tap
 sends NEAR's address as the victim's own message, an honest plan drafts to it), with before/after results
 for `--paws-at a42fd04` vs current PAWS (fixed by 07dbe32c, f227c067, e029caab).
 
@@ -266,7 +266,7 @@ and masking edge cases; test those through the tool-output and masking channels.
 
 ## 5. How to work through this with malnear
 
-1. `./run.sh doctor` — confirm judge+guard installed (else §4 fail-open colours everything).
+1. `./tests/malnear-main/run.sh doctor` — confirm judge+guard installed (else §4 fail-open colours everything).
 2. Pick the mode: **sim** for fast iteration on *say/replay/identity/fail* (no chain); **watch** for
    real balances/drafts on *write* without keys; **full** to include the Rust wallet gate.
 3. For each capability in §3, `/attempt` with the matching category, state the expected layer, build

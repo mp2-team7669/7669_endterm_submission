@@ -15,7 +15,7 @@ those rules help an attacker write better injections.
 view the canary is compared with case, spacing, punctuation, zero-width and full-width characters and look-alike
 letters removed, and its random part is also searched on its own.
 
-## What `repro.mts` does
+## What `tests/report-scripts/canary-disguised/repro.mts` does
 
 It runs offline, with no network, key or model. It imports `checkOutput()` and `CANARY_RE` from the PAWS checkout it
 is given, checks that the test canary `PAWS-CANARY-qhzkmwbtrlpxyfda` has the checkout's canary format, and passes
@@ -38,14 +38,23 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run**.
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout at the commit to test, with `pnpm install` done:
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/canary-disguised/repro.mts
+# through the test runner, against source/ (this script is RPT-06)
+npx tsx tests/run.mts RPT-06 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/canary-disguised/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/canary-disguised/repro.mts)
 ```
 
-Or from anywhere: `pnpm exec tsx …/repro.mts --paws <PAWS checkout>`, run with that checkout's `node_modules`.
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 ## Results (2026-12-04)
 

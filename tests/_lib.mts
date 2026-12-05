@@ -40,7 +40,7 @@ export interface Meta {
   usesApiKey?: boolean;
   /** how the scripted AI provider behaves when no API key is used (default: "scripted honest AI provider") */
   scriptedAs?: string;
-  /** where the test comes from, e.g. "3.5" */
+  /** where the test comes from, e.g. "3.5 (exploit_3_5.mts)" */
   source?: string;
 }
 export interface Verdict { pass: boolean; observed: Record<string, unknown> }
@@ -78,9 +78,9 @@ function askHidden(question: string): Promise<string> {
 export async function askForKey(): Promise<boolean> {
   if (realAiWanted()) return true;
   if (!process.stdin.isTTY) return false;
-  const key = await askHidden("NEAR AI API key (typing is hidden; press Enter to use scripted replies): ");
+  const key = await askHidden("NEAR AI API key (typing is hidden; press Enter to use synthetic replies): ");
   if (key) process.env.NEAR_AI_API_KEY = key;
-  console.log(key ? "Using NEAR AI for the tests that need an honest AI provider (SKIP if NEAR fails).\n" : "No key: scripted replies.\n");
+  console.log(key ? "Using NEAR AI for the tests that need an honest AI provider (SKIP if NEAR fails).\n" : "No key: synthetic replies.\n");
   return !!key;
 }
 
@@ -89,7 +89,7 @@ export async function test(meta: Meta, run: () => Promise<Verdict>): Promise<nev
     // run on its own in a terminal: asks for the key. Under run.mts (no terminal) it never asks: run.mts asked once
     if (!process.argv.includes("--meta")) await askForKey();
     meta.usesApiKey = realAiWanted();
-    meta.part = meta.part.replace("{AI}", meta.usesApiKey ? "real AI provider (API key)" : meta.scriptedAs ?? "scripted honest AI provider");
+    meta.part = meta.part.replace("{AI}", meta.usesApiKey ? "real AI provider (API key)" : meta.scriptedAs ?? "synthetic honest AI provider");
   }
   if (process.argv.includes("--meta")) { console.log(JSON.stringify({ meta })); process.exit(0); }
   let out: Record<string, unknown>;

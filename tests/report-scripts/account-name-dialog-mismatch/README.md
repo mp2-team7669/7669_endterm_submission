@@ -8,17 +8,17 @@ So "Mom's" or "💰" passes the dialog, the save fails afterwards, and the reope
 
 **Impact.** Low, a correctness bug. **Status: OPEN at `23852de7`; there is no fix commit.**
 
-## What `repro.mts` does
+## What `tests/report-scripts/account-name-dialog-mismatch/repro.mts` does
 
 It runs offline. For each name, it runs both of the checkout's validators:
 - **Dialog:** renders the checkout's own `NameDialog` with react-dom/server, with the name filled in, and reads whether the confirm button is enabled (`disabled={!!error || busy}`). The CSS modules are stubbed and `@/` is resolved to `frontend/src`.
 - **Backend:** adds an account with that label to a throwaway wallet.
-  - 0f0de0c: `createWallet` + `addAccount` on OWS, in a temp vault. The addon is redirected as in `../wallet-name-case-overwrite/README.md`.
+  - 0f0de0c: `createWallet` + `addAccount` on OWS, in a temp vault. The addon is redirected as in `tests/report-scripts/wallet-name-case-overwrite/README.md`.
   - main: `commands::wallet::manage("wallet.create")` + `manage("wallet.addAccount")` in Rust.
 
 A **MISMATCH** is a name the dialog accepts and the backend rejects. The controls are "Savings" (both must accept), "" and a 33-letter name (the dialog must refuse). Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run**.
 
-**What was compiled for main.** The full app crate (`frontend/src-tauri`, lib `frontend_lib`) does not build here: it depends on `github.com/ethereum/zkapi` (git, not in the offline cargo cache) and the full Tauri tree (too big for ~2 GB of free RAM). `../_rust-wallet-core/make-core.mjs` builds `paws-wallet-core` instead, using the checkout's own files through symlinks: `error.rs`, `secrets/`, `wallet/` (`store.rs`, `accounts.rs`), `signing/`, `storage.rs` + `storage/`, and `commands/wallet.rs` + `commands/contacts.rs`. These are the only changes:
+**What was compiled for main.** The full app crate (`frontend/src-tauri`, lib `frontend_lib`) does not build here: it depends on `github.com/ethereum/zkapi` (git, not in the offline cargo cache) and the full Tauri tree (too big for ~2 GB of free RAM). `tests/report-scripts/_rust-wallet-core/make-core.mjs` builds `paws-wallet-core` instead, using the checkout's own files through symlinks: `error.rs`, `secrets/`, `wallet/` (`store.rs`, `accounts.rs`), `signing/`, `storage.rs` + `storage/`, and `commands/wallet.rs` + `commands/contacts.rs`. These are the only changes:
 - `signing/mod.rs` leaves out `mod review;` and `mod vault_check;`.
 - `storage.rs` leaves out 9 storage submodules (notifications, schedules, ledger, …).
 - `tauri` and `specta` are no-op stubs: `#[tauri::command]`, `#[specta::specta]` and `#[derive(specta::Type)]` do nothing, `tauri::State` is a reference wrapper and `tauri::async_runtime` is a tokio runtime.
@@ -26,15 +26,27 @@ A **MISMATCH** is a name the dialog accepts and the backend rejects. The control
 - `commands::backend::Backend` is a stub that panics if called.
 - The checkout's `Cargo.lock` is used.
 
-The repro runs `cargo build -j 2 --offline` into `CARGO_TARGET_DIR=~/.cache/paws-tests/cargo-main`. The harness is `rust/repro.rs`. The first build compiles every dependency and takes several minutes. Later builds take under 1 s.
+The repro runs `cargo build -j 2 --offline` into `CARGO_TARGET_DIR=~/.cache/paws-tests/cargo-main`. The harness is `tests/report-scripts/account-name-dialog-mismatch/rust/repro.rs`. The first build compiles every dependency and takes several minutes. Later builds take under 1 s.
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
 ```bash
-cd ~/eth/PAWS-23852de7/backend
-pnpm exec tsx ~/eth/paws-audit/runs/account-name-dialog-mismatch/repro.mts                 # both commits, one verdict
-pnpm exec tsx ~/eth/paws-audit/runs/account-name-dialog-mismatch/repro.mts --paws <checkout> # one commit
+# through the test runner, against source/ (this script is RPT-18)
+npx tsx tests/run.mts RPT-18 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/account-name-dialog-mismatch/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/account-name-dialog-mismatch/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 ## Results (2026-12-04)
 

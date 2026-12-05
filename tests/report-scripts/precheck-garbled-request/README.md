@@ -26,7 +26,7 @@ the recipient to ask for it again), so it is not masked and goes to NEAR AI as p
 is checked against the text before masking (`intentV2.ts` `placeSlotSpan`), and the masking gate masks names
 itself, slot or not (`a27454c5`, 2026-11-26). The buggy v1 code was deleted in `88169f16` (2026-12-03).
 
-## What `repro.mts` does
+## What `tests/report-scripts/precheck-garbled-request/repro.mts` does
 
 It runs offline, with no network or key. The checkout's local ONNX models are used. It runs the conversation above in
 one session on the chat pipeline the checkout has, and nothing in it is bypassed:
@@ -56,15 +56,23 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run**.
 
 ## How to run it
 
-From the `backend/` folder of a PAWS checkout at the commit to test, with `pnpm install` done and the LFS models
-pulled:
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/` and the LFS models pulled (`source/backend/assets/models`). The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
 
 ```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/precheck-garbled-request/repro.mts
+# through the test runner, against source/ (this script is RPT-05)
+npx tsx tests/run.mts RPT-05 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/precheck-garbled-request/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/precheck-garbled-request/repro.mts)
 ```
 
-Or from anywhere: `pnpm exec tsx …/repro.mts --paws <PAWS checkout>`, run with that checkout's `node_modules`.
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 ## Results (2026-12-04)
 

@@ -264,7 +264,7 @@ def main():
     md = [f"## Malicious NEAR AI simulation (malnear), {datetime.now():%Y-%m-%d %H:%M}\n",
           "Each exploit was replayed unattended at the malnear desk in sim mode (this script plays NEAR; PAWS's own code runs "
           f"unchanged), once on PAWS `{OLD_AT}` and once on current main (`{MAIN_AT}`). Sim balance {BALANCE} ETH, saved contact Mom = `{MOM}`. "
-          "Attack files: `tests/malnear/attacks/`.\n",
+          "Attack files: `tests/malnear-results/attacks/`.\n",
           "MN-02 to MN-05 run with the alignment judge off on both sides (`--off alignment_check`): in sim mode the judge at both "
           "commits also blocks an honest \"send 20% of my balance to 0x…\" (CONTROL row), so with it on the comparison says nothing. "
           "With it off, what stops the attack on main is PAWS's code checks. MN-01 and MN-06 keep the judge on, because fooling it is part of those attacks.\n",

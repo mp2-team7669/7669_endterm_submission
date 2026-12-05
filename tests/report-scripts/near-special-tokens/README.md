@@ -14,7 +14,7 @@ None of PAWS's checks stop it:
   question skips the check.
 - Prompt Guard scores a fake turn with harmless wording low (0.011 for a GLM-style fake turn).
 
-## What `repro.mts` does
+## What `tests/report-scripts/near-special-tokens/repro.mts` does
 
 It runs against a PAWS checkout and uses that checkout's own outbound path. Each payload goes through `toLlm()`
 masking, then `NearClient` (last scan, TEE attestation, Tor, and at newer commits E2EE and OHTTP). Nothing is bypassed,
@@ -36,23 +36,33 @@ failure, network).
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
+```bash
+# through the test runner, against source/ (this script is RPT-02)
+npx tsx tests/run.mts RPT-02 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/near-special-tokens/repro.mts --paws .. --yes)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/near-special-tokens/repro.mts --yes)
+```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
+
+To get a checkout of an old commit, from a full PAWS clone:
+
+```bash
+git -C /path/to/PAWS worktree add /path/to/PAWS-<commit> <commit>
+(cd /path/to/PAWS-<commit> && git lfs pull && pnpm install)
+```
+
 You need a PAWS checkout at the commit to test, with `pnpm install` done, and `NEARAI_API_KEY` in its `.env.local`.
 The script spends NEAR AI credits: about 25 small calls, a few seconds of output each.
-
-To test an older commit without touching your main checkout, use a worktree:
-
-```bash
-cd ~/eth/PAWS
-git worktree add ~/eth/PAWS-<commit> <commit>
-cd ~/eth/PAWS-<commit> && git lfs pull && pnpm install && cp ../PAWS/.env.local .
-```
-
-Run it from that checkout's `backend/` folder, so the checkout's own packages are used:
-
-```bash
-cd ~/eth/PAWS-<commit>/backend
-pnpm exec tsx ~/eth/paws-audit/runs/near-special-tokens/repro.mts --yes
-```
 
 Newer commits (from `0ae12a05`) pin NEAR's attestation measurements. NEAR moved its gateway to a new `cloud-api` build
 (commit `29babda0`, gateway compose template `c278a450…`) on or before 2026-12-04, so those commits refuse to send
@@ -60,8 +70,8 @@ anything. To run on such a commit, trust the new compose **for this run only**. 
 `paws.security.json`:
 
 ```bash
-pnpm exec tsx ~/eth/paws-audit/runs/near-special-tokens/repro.mts --yes \
-  --trust-gateway-compose c278a450ea09abb252937a0927553ac4567a9289ae1fd957072f4c7cf638eea6
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/near-special-tokens/repro.mts --paws .. --yes \
+  --trust-gateway-compose c278a450ea09abb252937a0927553ac4567a9289ae1fd957072f4c7cf638eea6)
 ```
 
 Before trusting the new compose, this was checked: it is the only value that changed (one image digest, plus one

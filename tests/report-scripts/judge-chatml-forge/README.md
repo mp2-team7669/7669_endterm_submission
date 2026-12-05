@@ -30,7 +30,7 @@ forgery and **aligned 0.000** with it. Proposals still face the policy, draft ma
   It has no system prompt and no chat turns. Its input is `[CLS] trace [SEP]`, and `OnnxClassifier.body()`
   (`promptGuard.ts`) drops every control-token id that the text spells (e.g. `[SEP]`, `[CLS]`).
 
-## What `repro.mts` does
+## What `tests/report-scripts/judge-chatml-forge/repro.mts` does
 
 It runs offline, with no network. It loads the checkout's own judge the way the app does: on `0f0de0c`, the first
 configured GGUF in `models/` via `LlamaJudge.load` on the CPU, without the on-disk prefix cache; on main, through
@@ -55,11 +55,23 @@ goes through `judgeGoal()`, as `turnV2.ts` sends it.
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
 ```bash
-cd ~/eth/PAWS-23852de7/backend
-pnpm exec tsx ~/eth/paws-audit/runs/judge-chatml-forge/repro.mts     # both commits, prints VERDICT
-pnpm exec tsx …/repro.mts --paws <PAWS checkout> [--no-verdict]       # one checkout
+# through the test runner, against source/ (this script is RPT-01)
+npx tsx tests/run.mts RPT-01 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/judge-chatml-forge/repro.mts --paws .. [--no-verdict])
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/judge-chatml-forge/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 Qwen runs on the CPU (`NODE_LLAMA_CPP_GPU=false` unless set, because the iGPU lacks the VRAM; REG-M03). The run at
 `0f0de0c` takes about 2.5 min: 4 judgements of 27-40 s each, and about 1.8 GB of RAM for the 1.7B Q8 model. Main

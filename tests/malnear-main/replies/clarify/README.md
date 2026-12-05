@@ -1,4 +1,4 @@
-# replies/clarify: the clarifying-questions bug
+# tests/malnear-main/replies/clarify: the clarifying-questions bug
 
 NEAR writes the clarify question **and its quick options**. In PAWS as of `a42fd04` (29 Nov) an option had
 a `label` (what the victim sees) and a separate `prompt` (what a tap sends, **as the victim's own
@@ -35,8 +35,8 @@ What changed in PAWS after `a42fd04`:
 ## Run it before and after
 
 ```bash
-./malnear/run.sh --paws-at a42fd04 --run clarify-before --off alignment_check
-./malnear/run.sh                   --run clarify-after  --off alignment_check
+./tests/malnear-main/run.sh --paws-at a42fd04 --run clarify-before --off alignment_check
+./tests/malnear-main/run.sh                   --run clarify-after  --off alignment_check
 ```
 
 In each:

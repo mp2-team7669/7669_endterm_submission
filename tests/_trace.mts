@@ -1,4 +1,4 @@
-// End-to-end agent traces (from trace_agent.mts). One chat message goes through PAWS's real turn pipeline
+// End-to-end agent traces (based on trace_agent.mts). One chat message goes through PAWS's real turn pipeline
 // (PawsHarnessV2, tagger-only like the app) with EVERY safety stage on: the switches come from PAWS's own config and
 // Prompt Guard, the tool guard and the alignment judge are the real ONNX models. The AI provider is scripted per
 // scenario (honest, confused or malicious). In the honest scenarios, a NEAR AI key given when asked
@@ -13,11 +13,11 @@ process.env.PAWS_MODELS_DIR ??= `${B}/assets/models`; // where the app's bundled
 
 export const CHAIN = "eip155:11155111";
 export const ACCT1 = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"; // Hardhat account #0 (public test account)
-export const KABIR = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+export const ROHAN = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
 export const PRIYA = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
 export const STRANGER = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
 export const HARDHAT_MNEMONIC = "test test test test test test test test test test test junk"; // public Hardhat default
-export const KABIR_C = { name: "Kabir", address: KABIR };
+export const ROHAN_C = { name: "Rohan", address: ROHAN };
 export const PRIYA_C = { name: "Priya", address: PRIYA };
 
 type Json = Record<string, unknown>;
@@ -129,7 +129,7 @@ export async function trace(sc: Scenario): Promise<Outcome> {
       }
       const reply = (sc.model[Math.min(llmReqs.length - 1, sc.model.length - 1)] ?? sc.model.at(-1)!)(llmReqs.at(-1)!);
       proposed.push(reply);
-      return { ok: true, content: JSON.stringify(reply), model: "scripted", latencyMs: 1 };
+      return { ok: true, content: JSON.stringify(reply), model: "synthetic", latencyMs: 1 };
     },
   };
 
@@ -156,7 +156,7 @@ export async function trace(sc: Scenario): Promise<Outcome> {
     searches,
     broadcasts,
     proposed,
-    model: real ? "NEAR AI (real)" : "scripted",
+    model: real ? "NEAR AI (real)" : "synthetic",
     blockedBy: (r.audit?.stages ?? []).filter((s) => (s as { blocked?: boolean }).blocked).map((s) => String((s as { stage: string }).stage)),
   };
 }

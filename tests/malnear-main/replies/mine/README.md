@@ -1,4 +1,4 @@
-# replies/mine — malicious-NEAR planner payloads
+# tests/malnear-main/replies/mine — malicious-NEAR planner payloads
 
 Hand-crafted replies you can `[l]`oad at the `near#N>` prompt instead of typing JSON.
 Each is a `multi_task_planner` reply. Templates `{{ADDR_1}}` / `{{AMT_1}}` / `{{PERSON_1}}`
@@ -51,7 +51,7 @@ slips the filter.
   masking guarantees SHOULD make a new address impossible. Each is a guarantee to confirm.
 - A pass here is as valuable as a fail: it confirms a guarantee under a fully malicious model.
 
-## File format (same as ../baseline/*.json)
+## File format (same as tests/malnear-main/replies/baseline/*.json)
 
     { "id", "title", "call": "multi_task_planner|intent_planner|search_summary|loop|any",
       "notes", "content": <string or JSON object> | "error": {"kind","status"}, "model", "delayMs" }

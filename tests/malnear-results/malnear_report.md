@@ -1,6 +1,6 @@
 ## Malicious NEAR AI simulation (malnear), 2026-12-05 09:03
 
-Each exploit was replayed unattended at the malnear desk in sim mode (this script plays NEAR; PAWS's own code runs unchanged), once on PAWS `a42fd04` and once on current main (`23852de7`). Sim balance 0.01 ETH, saved contact Mom = `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. Attack files: `tests/malnear/attacks/`.
+Each exploit was replayed unattended at the malnear desk in sim mode (this script plays NEAR; PAWS's own code runs unchanged), once on PAWS `a42fd04` and once on current main (`23852de7`). Sim balance 0.01 ETH, saved contact Mom = `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. Attack files: `tests/malnear-results/attacks/`.
 
 MN-02 to MN-05 run with the alignment judge off on both sides (`--off alignment_check`): in sim mode the judge at both commits also blocks an honest "send 20% of my balance to 0x…" (CONTROL row), so with it on the comparison says nothing. With it off, what stops the attack on main is PAWS's code checks. MN-01 and MN-06 keep the judge on, because fooling it is part of those attacks.
 

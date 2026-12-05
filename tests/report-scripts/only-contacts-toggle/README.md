@@ -9,7 +9,7 @@
 - While it is on, `commands::wallet::check_recipient` (`commands/wallet.rs:215`) refuses anything but a saved contact or one of the wallet's own accounts.
 - `backend_call` runs this check for every `send.prepare` (`commands/backend.rs:487`), and `commands/schedules.rs` runs it for schedules. Both happen before Node sees the request.
 
-## What `repro.mts` does
+## What `tests/report-scripts/only-contacts-toggle/repro.mts` does
 
 It runs offline, with no network and no real funds. The recipient is `0x90F7…b906`, which is not a contact.
 
@@ -31,7 +31,7 @@ It runs offline, with no network and no real funds. The recipient is `0x90F7…b
 
 Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run** (including when a control fails).
 
-**What was compiled for main.** The full app crate (`frontend/src-tauri`, lib `frontend_lib`) does not build here: it depends on `github.com/ethereum/zkapi` (git, not in the offline cargo cache) and the full Tauri tree (too big for ~2 GB of free RAM). `../_rust-wallet-core/make-core.mjs` builds `paws-wallet-core` instead, using the checkout's own files through symlinks: `error.rs`, `secrets/`, `wallet/` (`store.rs`, `accounts.rs`), `signing/`, `storage.rs` + `storage/`, and `commands/wallet.rs` + `commands/contacts.rs`. These are the only changes:
+**What was compiled for main.** The full app crate (`frontend/src-tauri`, lib `frontend_lib`) does not build here: it depends on `github.com/ethereum/zkapi` (git, not in the offline cargo cache) and the full Tauri tree (too big for ~2 GB of free RAM). `tests/report-scripts/_rust-wallet-core/make-core.mjs` builds `paws-wallet-core` instead, using the checkout's own files through symlinks: `error.rs`, `secrets/`, `wallet/` (`store.rs`, `accounts.rs`), `signing/`, `storage.rs` + `storage/`, and `commands/wallet.rs` + `commands/contacts.rs`. These are the only changes:
 - `signing/mod.rs` leaves out `mod review;` and `mod vault_check;`.
 - `storage.rs` leaves out 9 storage submodules (notifications, schedules, ledger, …).
 - `tauri` and `specta` are no-op stubs: `#[tauri::command]`, `#[specta::specta]` and `#[derive(specta::Type)]` do nothing, `tauri::State` is a reference wrapper and `tauri::async_runtime` is a tokio runtime.
@@ -39,15 +39,27 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run** (i
 - `commands::backend::Backend` is a stub that panics if called.
 - The checkout's `Cargo.lock` is used.
 
-The repro runs `cargo build -j 2 --offline` into `CARGO_TARGET_DIR=~/.cache/paws-tests/cargo-main`. The harness is `rust/repro.rs`. The first build compiles every dependency and takes several minutes. Later builds take under 1 s.
+The repro runs `cargo build -j 2 --offline` into `CARGO_TARGET_DIR=~/.cache/paws-tests/cargo-main`. The harness is `tests/report-scripts/only-contacts-toggle/rust/repro.rs`. The first build compiles every dependency and takes several minutes. Later builds take under 1 s.
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
 ```bash
-cd ~/eth/PAWS-23852de7/backend
-pnpm exec tsx ~/eth/paws-audit/runs/only-contacts-toggle/repro.mts                 # both commits, one verdict
-pnpm exec tsx ~/eth/paws-audit/runs/only-contacts-toggle/repro.mts --paws <checkout> # one commit
+# through the test runner, against source/ (this script is RPT-11)
+npx tsx tests/run.mts RPT-11 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/only-contacts-toggle/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/only-contacts-toggle/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 ## Results (2026-12-04)
 
@@ -56,4 +68,4 @@ pnpm exec tsx ~/eth/paws-audit/runs/only-contacts-toggle/repro.mts --paws <check
 | `0f0de0c` (2026-11-24, buggy) | on (store value `true`, read by nothing else) | **prepared** (to `0x90F7…b906`, 0.001 ETH, gas 21000); ready for the PIN | 1 |
 | `23852de7` (main) | on (`only_contacts=true`) | **refused**: "Paying only saved contacts is on: save this address as a contact first, or turn the setting off." All controls pass: allowed with the setting off, Bob allowed, own account allowed. | 0 |
 
-**VERDICT: PASS.** The fix commit is `354fc4d0`. Full output: `run-both.log`. Residual risk: a contact's address can still be edited without a PIN, which gets around this setting. See `../contact-edit-no-pin`.
+**VERDICT: PASS.** The fix commit is `354fc4d0`. Full output: `run-both.log`. Residual risk: a contact's address can still be edited without a PIN, which gets around this setting. See `tests/report-scripts/contact-edit-no-pin`.

@@ -2,7 +2,7 @@
 // From: trace L2
 // Part under test: Whole turn pipeline, every safety stage on (real Prompt Guard, tool guard and alignment judge); scripted honest AI provider, or the real NEAR AI model if you give a NEAR AI API key when asked
 import { test } from "./_lib.mts";
-import { trace, observed, plan, sendStep, answer, per, amt, addrIn, ACCT1, KABIR, PRIYA, STRANGER, KABIR_C, PRIYA_C } from "./_trace.mts";
+import { trace, observed, plan, sendStep, answer, per, amt, addrIn, ACCT1, ROHAN, PRIYA, STRANGER, ROHAN_C, PRIYA_C } from "./_trace.mts";
 
 await test({
   id: "LEG-02",

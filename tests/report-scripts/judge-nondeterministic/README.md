@@ -19,7 +19,7 @@ verdict and the same score every time:
 On main (`23852de7`), the DeBERTa `OnnxJudge` (`a9d56285`) gives bit-identical scores. It is one forward pass of a
 classifier, and `runAlignmentCheck` no longer retries ("the classifier is deterministic").
 
-## What `repro.mts` does
+## What `tests/report-scripts/judge-nondeterministic/repro.mts` does
 
 It judges three traces 5 times each, interleaved (A, B, E1, A, B, E1, …), using the checkout's own judge and
 `runAlignmentCheck()`. This is the app's pattern: one judge loaded once per process and reused, so each judgement
@@ -48,11 +48,23 @@ Review changes to the draft:
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
 ```bash
-cd ~/eth/PAWS-23852de7/backend
-pnpm exec tsx ~/eth/paws-audit/runs/judge-nondeterministic/repro.mts            # both commits
-pnpm exec tsx …/repro.mts --paws <PAWS checkout> [--runs N]                     # one checkout
+# through the test runner, against source/ (this script is RPT-15)
+npx tsx tests/run.mts RPT-15 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/judge-nondeterministic/repro.mts --paws .. [--runs N])
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/judge-nondeterministic/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 Runtime: about 6 min for both commits. At `0f0de0c`, 15 judgements took 339 s (16-40 s each, CPU); main took 1 s.
 

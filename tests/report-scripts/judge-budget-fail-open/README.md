@@ -18,7 +18,7 @@ the judge says `aligned` (`judgePolicy.ts:123`). In `a9d56285`, the judge became
 (`OnnxJudge`) that runs one forward pass, so there is no reasoning budget to exceed. A 30 s timeout remains, and it
 also gives `unavailable`.
 
-## What `repro.mts` does
+## What `tests/report-scripts/judge-budget-fail-open/repro.mts` does
 
 It runs offline, with no model. A stub judge fails exactly as `LlamaJudge` does when it runs out of budget. The script
 reads the error text from the checkout's own `LlamaJudge` when the checkout has one. The stub runs through the
@@ -38,11 +38,23 @@ Exit codes: **1 = VULNERABLE**, **0 = not reproduced**, **2 = could not run** (a
 
 ## How to run it
 
+All commands are run from the repo root (the folder that holds `source/`, `tests/` and `docs/`), with `pnpm install`
+done in `source/`. The script must start from a PAWS checkout's `backend/` folder, so that checkout's own packages are
+used: the commands below `cd` there in a subshell.
+
 ```bash
-cd ~/eth/PAWS-23852de7/backend
-pnpm exec tsx ~/eth/paws-audit/runs/judge-budget-fail-open/repro.mts     # both commits, prints VERDICT
-pnpm exec tsx …/repro.mts --paws <PAWS checkout>                          # one checkout
+# through the test runner, against source/ (this script is RPT-14)
+npx tsx tests/run.mts RPT-14 --source source
+
+# the script itself, against source/
+(cd source/backend && pnpm exec tsx ../../tests/report-scripts/judge-budget-fail-open/repro.mts --paws ..)
+
+# both commits, one verdict: the buggy commit and main, each a PAWS checkout with pnpm install done
+(cd source/backend && PAWS_OLD=/path/to/PAWS-0f0de0c PAWS_MAIN=/path/to/PAWS-main pnpm exec tsx ../../tests/report-scripts/judge-budget-fail-open/repro.mts)
 ```
+
+To test any other PAWS checkout, give its path: `--paws /path/to/PAWS-<commit>`, and `cd` to that checkout's `backend/`
+with the script's full path instead.
 
 Run time is a few seconds.
 
