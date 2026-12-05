@@ -1,0 +1,84 @@
+/* "Some security checks are off on this device": one line above the messages. */
+.unchecked {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: calc(1040 * var(--u));
+  margin: var(--space-2) auto 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-accent-orange) 9%, transparent);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.unchecked > :first-child {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-accent-orange);
+}
+
+/* Phone: the same note as a disclosure, one 44 px row while closed. */
+.uncheckedPhone {
+  display: block;
+  padding: 0 var(--space-3);
+}
+
+.unchecked.uncheckedPhone > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.uncheckedPhone > summary::-webkit-details-marker {
+  display: none;
+}
+
+.uncheckedPhone > summary > :first-child {
+  flex: none;
+  color: var(--color-accent-orange);
+}
+
+.uncheckedChevron {
+  margin-left: auto;
+}
+
+.uncheckedPhone[open] .uncheckedChevron {
+  transform: rotate(180deg);
+}
+
+.uncheckedPhone > p {
+  margin: 0 0 var(--space-2);
+}
+
+/* The scrolling list of messages, filling the space between the "Mittens" label and the composer. */
+
+.list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: calc(1040 * var(--u));
+  min-height: 0;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* A setting saved after its reply was shown: a quiet line on its own, centred in the list. */
+.note {
+  align-self: center;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  text-align: center;
+}

@@ -1,0 +1,116 @@
+/* The phone build loads only the subsets the wireframes use (latin + latin-ext for ₹), not every subset. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(@fontsource-variable/inter/files/inter-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url(@fontsource-variable/roboto-mono/files/roboto-mono-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url(@fontsource-variable/roboto-mono/files/roboto-mono-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Android draws the app edge to edge: keep content clear of the status and navigation bars. */
+:root {
+  --phone-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+body {
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paws-bg, #fbf6ee);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The page scrolls (the frames are scaled by width only, see main.tsx): a short screen or the keyboard scrolls the app instead of shrinking it. */
+html,
+body {
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
+#root {
+  height: 100%;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+/*
+ * The live chat (Home › Mittens, mobile/device.tsx HomeChat) and every menu page (mobile/pages.tsx PhonePage) at phone
+ * size. The desktop tokens are computed from the window width (--u ≈ 0.55 px on a phone), which made text 12 px and
+ * gaps tiny: give these subtrees their own, with the desktop's rounded corners and a more open rhythm. Panels with
+ * their own phone tokens (Settings, Send, …) redeclare them and keep theirs.
+ */
+:root[data-phone] [data-phone-chat],
+:root[data-phone] [data-phone-page] {
+  --u: 1px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --space-1: 4px;
+  --space-2: 10px;
+  --space-3: 14px;
+  --space-4: 18px;
+  --space-5: 22px;
+  --space-6: 26px;
+  --space-8: 34px;
+  --text-xs: 13px;
+  --text-sm: 15px;
+  --text-md: 17px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 22px;
+}
+
+/* Live content drawn over a wireframe frame (Home's top bar, actions drawer): icons are sized in u, 1 u = 1 frame px. */
+:root[data-phone] [data-figma-node] {
+  --u: 1px;
+}
+
+/* What a tap opens (a folded group, a Settings section) eases in instead of snapping open. */
+@keyframes paws-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-phone] details[open] > :not(summary),
+  :root[data-phone] [id^="settings-"] {
+    animation: paws-reveal 0.22s ease-out;
+  }
+}

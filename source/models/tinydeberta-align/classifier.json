@@ -1,0 +1,11 @@
+{
+  "architecture": "TinyDeBERTa-6L-v5.3 (v53 9-families + production memory + calc-aware)",
+  "dtype": "int8",
+  "fp32_size_mb": 230.02,
+  "int8_size_mb": 65.45,
+  "parity_fp32_vs_torch": 1.9371509552001953e-06,
+  "parity_int8_vs_torch_max": 0.25852074241265655,
+  "cpu_latency_ms": 31.88,
+  "threshold": 0.9,
+  "trace_format": "v2"
+}

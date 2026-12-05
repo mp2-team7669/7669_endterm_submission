@@ -1,0 +1,71 @@
+{
+  "protocol": 1,
+  "doc": "ZKRoutstr-API/protocol/README.md; changes only through the protocol maintainer, with a version bump",
+  "upstreams": {
+    "zkapi": {
+      "repo": "ethereum/zkapi",
+      "commit": "6fb229af085f3156b5f25466c20de605cdcac476",
+      "archive_sha256": "38de4af0072025d46153af9b904ddbff586eb77ceced3539db303f4c34235b81",
+      "circuit_id": "zkapi-v2-concession-v2",
+      "setup_id": "dev"
+    },
+    "routstr_confidential": {
+      "repo": "jooray/routstr-confidential",
+      "commit": "5e89c2ede8b117558501965bfde47565b752c2f1"
+    },
+    "routstr_core": {
+      "repo": "jooray/routstr-core",
+      "branch": "confidential-2pc",
+      "commit": "aa66d1a8458113b5004d9f9783d1db5508d31d2b"
+    }
+  },
+  "client": {
+    "zkapi_wasm": {
+      "path_in_zkapi": "sdk/wasm/",
+      "zkapi_browser_bg.wasm": "41031c1632c45018fd01dccaa883f5cbcb26df6616df5a8e0939620a3a3e4fff",
+      "zkapi_browser.js": "57df7f37795517c5ead23647241afd811d6f27c31abe407f85d97f521ea07871",
+      "note": "unpatched zkAPI; the same hashes as zkapi's sdk/assets/manifest.json"
+    },
+    "driver_patch": {
+      "path": "protocol/driver.patch",
+      "applies_to": "routstr_confidential crypto/client at the pinned commit",
+      "sha256": "b722ee52e6b5861d65d8e2879b5c2c415fa617308dd4746e6e1d3e7c32102049",
+      "contents": "the PAWS route's driver.patch (serve mode, E2EE header fields, TLS pin, offer file, CU_AUTH) + --nonce-c; applies to the pinned commit on its own"
+    }
+  },
+  "sepolia": {
+    "chain_id": 11155111,
+    "deployment_id": "zkroutstr-11155111-12243552",
+    "vault": "0x433ebb78da0ee612be7380725acb789af85a5914",
+    "proof_adapter": "0xb4cc826a20424afb10ffd1f17c92c1e45fc15b09",
+    "poseidon_library": "0xc7210305c58e8af886a720641f8711ef9f2af64a",
+    "deploy_block": 12243552,
+    "request_charge_cap_gwei": 100000,
+    "min_deposit_gwei": 1000000,
+    "trusted_deployment_sha256": "475a8a58b434d18e0c2292f340a09496b9b595199f2d2df40e4459422b72151c",
+    "node_pubkey": "301cdfa6c86158b727b24d4412b1911a2fa324b680fa4ad03538b1f0fd4c50f2",
+    "note": "the deployment file and the node key reach the client out of band (team chat), never through the tunnel"
+  },
+  "peg": {
+    "gwei_per_1k_in": 30,
+    "gwei_per_1k_out": 170,
+    "session_fee_gwei": 50,
+    "note": "session_fee_gwei is charged once per connection"
+  },
+  "timing_seconds": {
+    "challenge_period": 3600,
+    "lease_ttl": 60,
+    "settlement_grace": 30,
+    "settlement_deadline": 930,
+    "settlement_window_W": 1020,
+    "node_idle_timeout": 45
+  },
+  "connection": {
+    "prompt_margin_tokens": 1024,
+    "max_connection_s": 900,
+    "signature_fetches_per_sid": "requests + 3",
+    "sid_valid_after_close_s": 600,
+    "offer_ttl_s": 600,
+    "max_tokens_cap": 4096
+  }
+}

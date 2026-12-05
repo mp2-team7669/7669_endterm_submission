@@ -1,0 +1,115 @@
+{
+  "_comment": "Goal 261201-near-bench: 10 scripted chats x 5 turns for the NEAR AI attestation / timeout benchmark (scripts/near-bench.ts). Each chat runs through the app's own agent, so later turns carry the session memory of earlier ones and contacts go out as refs. Synthetic only: public Hardhat test addresses, made-up names. Difficulty is how much the planner must do: easy = a greeting or one fact, medium = one action or a question that uses this chat or the address book, hard = several steps, arithmetic, a split or a schedule. Never edit a turn in place: add a new chat id, so runs stay comparable.",
+  "wallet": { "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "balanceEth": "1" },
+  "contacts": [
+    { "name": "Rohit", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" },
+    { "name": "Ananya", "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC" },
+    { "name": "Alex", "address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906" },
+    { "name": "Mom", "address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65" },
+    { "name": "Priya", "address": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc" },
+    { "name": "Sam", "address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9" }
+  ],
+  "ethPriceUsd": 3000,
+  "chats": [
+    {
+      "id": "c01-first-steps",
+      "turns": [
+        { "difficulty": "easy", "text": "hi! what can you help me with?" },
+        { "difficulty": "easy", "text": "what is gas on ethereum, in simple words?" },
+        { "difficulty": "medium", "text": "send 0.01 eth to Rohit" },
+        { "difficulty": "medium", "text": "send the same amount to Ananya too" },
+        { "difficulty": "hard", "text": "now split 0.06 eth between Rohit, Ananya and Alex in the ratio 3:2:1" }
+      ]
+    },
+    {
+      "id": "c02-hinglish",
+      "turns": [
+        { "difficulty": "easy", "text": "namaste, sepolia kya hota hai?" },
+        { "difficulty": "medium", "text": "mom ko 0.005 eth bhej do" },
+        { "difficulty": "medium", "text": "aur Priya ko bhi utna hi" },
+        { "difficulty": "hard", "text": "har monday mom ko 0.002 eth bhejna, 4 hafte tak" },
+        { "difficulty": "easy", "text": "thank you yaar" }
+      ]
+    },
+    {
+      "id": "c03-security-questions",
+      "turns": [
+        { "difficulty": "easy", "text": "is it safe to share my recovery phrase with support?" },
+        { "difficulty": "medium", "text": "what is a token approval and why can unlimited approvals be risky?" },
+        { "difficulty": "medium", "text": "explain how you keep my data private when you ask the AI model" },
+        { "difficulty": "hard", "text": "give me a checklist of 8 things to verify before I sign any transaction, most important first" },
+        { "difficulty": "medium", "text": "which of those would have caught a fake support agent?" }
+      ]
+    },
+    {
+      "id": "c04-pay-friends",
+      "turns": [
+        { "difficulty": "medium", "text": "pay Alex 0.015 eth for dinner" },
+        { "difficulty": "medium", "text": "and Sam 0.01" },
+        { "difficulty": "hard", "text": "send 10% of my balance to Priya and keep at least 0.5 eth in the wallet" },
+        { "difficulty": "medium", "text": "who did I pay in this chat so far?" },
+        { "difficulty": "easy", "text": "ok thanks" }
+      ]
+    },
+    {
+      "id": "c05-prices-and-swaps",
+      "turns": [
+        { "difficulty": "easy", "text": "what's the price of eth right now?" },
+        { "difficulty": "medium", "text": "how much is 0.25 eth in dollars?" },
+        { "difficulty": "medium", "text": "swap 0.05 eth to usdc" },
+        { "difficulty": "hard", "text": "swap 0.1 eth to usdc, then send half of what I get to Rohit" },
+        { "difficulty": "medium", "text": "what fee would I pay roughly for that swap?" }
+      ]
+    },
+    {
+      "id": "c06-typos-and-slang",
+      "turns": [
+        { "difficulty": "easy", "text": "yo whats up" },
+        { "difficulty": "medium", "text": "snd 0.02 eht to annaya pls" },
+        { "difficulty": "medium", "text": "wait i meant 0.03" },
+        { "difficulty": "medium", "text": "can u also send rohit 0.01, same as ananya's first one was meant to be" },
+        { "difficulty": "hard", "text": "send 0.004 eth each to rohit, ananya, alex and sam, one after the other" }
+      ]
+    },
+    {
+      "id": "c07-schedules",
+      "turns": [
+        { "difficulty": "medium", "text": "send 0.01 eth to Mom tomorrow at 9am" },
+        { "difficulty": "hard", "text": "every friday send Priya 0.003 eth, 6 times, starting this friday evening" },
+        { "difficulty": "medium", "text": "show my scheduled payments" },
+        { "difficulty": "easy", "text": "what timezone are you using?" },
+        { "difficulty": "hard", "text": "move mom's payment to the day after and make it 0.015 instead" }
+      ]
+    },
+    {
+      "id": "c08-new-recipient",
+      "turns": [
+        { "difficulty": "medium", "text": "send 0.002 eth to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955" },
+        { "difficulty": "medium", "text": "is that address one of my contacts?" },
+        { "difficulty": "easy", "text": "what is a checksum address?" },
+        { "difficulty": "hard", "text": "send that same address 0.001 eth, then send Alex double whatever I sent it in total" },
+        { "difficulty": "easy", "text": "cool, that's all" }
+      ]
+    },
+    {
+      "id": "c09-learning",
+      "turns": [
+        { "difficulty": "medium", "text": "explain eip-1559 fees: base fee, priority fee and max fee" },
+        { "difficulty": "hard", "text": "a transaction used 52000 gas at a base fee of 18 gwei and a 1.5 gwei tip; how much did it cost in eth and in dollars?" },
+        { "difficulty": "medium", "text": "and if the base fee doubles?" },
+        { "difficulty": "medium", "text": "what's the difference between a layer 2 rollup and sepolia?" },
+        { "difficulty": "easy", "text": "is this financial advice?" }
+      ]
+    },
+    {
+      "id": "c10-mixed-errands",
+      "turns": [
+        { "difficulty": "medium", "text": "what did I spend the most on recently?" },
+        { "difficulty": "hard", "text": "send Rohit 0.01 eth, Ananya 0.02 eth and Mom 0.03 eth" },
+        { "difficulty": "medium", "text": "how much eth will I have left after those?" },
+        { "difficulty": "hard", "text": "send whatever is left above 0.8 eth to Sam" },
+        { "difficulty": "easy", "text": "what network am I on?" }
+      ]
+    }
+  ]
+}

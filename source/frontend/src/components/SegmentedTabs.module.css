@@ -1,0 +1,65 @@
+.list {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--space-1);
+  padding: calc(3 * var(--u));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-tabs-bg, var(--color-surface));
+}
+
+.tab {
+  position: relative;
+  min-width: calc(148 * var(--u));
+  height: calc(44 * var(--u));
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.tab:hover:not(.selected) {
+  background: var(--color-tile);
+}
+
+.selected {
+  color: var(--color-on-primary);
+}
+
+/* The indigo pill slides from the old tab to the new one (layoutId). */
+.pill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.label {
+  position: relative;
+}
+
+/* Compact wallet column (side menu open): narrower pills. */
+:global([data-compact="true"]) .tab {
+  min-width: calc(112 * var(--u));
+}
+
+/* Phone: 44px touch targets that share the full width instead of overflowing or clipping labels. */
+:global(:root[data-phone]) .list {
+  display: flex;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+:global(:root[data-phone]) .tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  padding: 0 8px;
+  white-space: nowrap;
+}

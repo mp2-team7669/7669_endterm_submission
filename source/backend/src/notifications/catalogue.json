@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "categories": ["transaction", "receive", "schedule", "swap", "security", "price"],
+  "priorities": ["normal", "important"],
+  "producers": ["rust", "node", "both"],
+  "events": {
+    "transaction.submitted": {
+      "category": "transaction", "priority": "normal", "producer": "rust",
+      "title": "Transaction submitted", "message": "Your transaction has been submitted."
+    },
+    "transaction.included": {
+      "category": "transaction", "priority": "normal", "producer": "rust",
+      "title": "Transaction included", "message": "Your transaction was included in a block."
+    },
+    "transaction.confirmed": {
+      "category": "transaction", "priority": "normal", "producer": "rust", "params": ["amount", "asset"],
+      "title": "Transaction confirmed", "message": "You successfully sent {amount} {asset}."
+    },
+    "transaction.failed": {
+      "category": "transaction", "priority": "important", "producer": "rust",
+      "title": "Transaction failed", "message": "Your transaction failed."
+    },
+    "transaction.insufficient_balance": {
+      "category": "transaction", "priority": "normal", "producer": "node",
+      "title": "Insufficient balance", "message": "Insufficient ETH to cover the transaction amount and gas fees."
+    },
+    "transaction.received": {
+      "category": "receive", "priority": "normal", "producer": "rust", "params": ["amount", "asset"],
+      "title": "Payment received", "message": "You received {amount} {asset}."
+    },
+    "pool.withdrawal.received": {
+      "category": "receive", "priority": "normal", "producer": "rust",
+      "title": "Privacy Pools withdrawal received", "message": "Your Privacy Pools withdrawal reached your main account."
+    },
+    "schedule.created": {
+      "category": "schedule", "priority": "normal", "producer": "rust", "params": ["schedule", "amount", "asset", "when"],
+      "title": "Payment scheduled", "message": "{schedule} payment of {amount} {asset} scheduled for {when}."
+    },
+    "schedule.paused": {
+      "category": "schedule", "priority": "normal", "producer": "rust",
+      "title": "Schedule paused", "message": "Your scheduled payment was paused."
+    },
+    "schedule.resumed": {
+      "category": "schedule", "priority": "normal", "producer": "rust",
+      "title": "Schedule resumed", "message": "Your scheduled payment has resumed."
+    },
+    "schedule.payment.submitted": {
+      "category": "schedule", "priority": "normal", "producer": "rust",
+      "title": "Scheduled payment submitted", "message": "Your scheduled payment was submitted to Ethereum."
+    },
+    "schedule.payment.confirmed": {
+      "category": "schedule", "priority": "normal", "producer": "rust",
+      "title": "Scheduled payment completed", "message": "Your scheduled payment was completed successfully."
+    },
+    "schedule.payment.failed": {
+      "category": "schedule", "priority": "important", "producer": "rust",
+      "title": "Scheduled payment failed", "message": "Your scheduled payment failed."
+    },
+    "schedule.payment.missed": {
+      "category": "schedule", "priority": "important", "producer": "rust",
+      "title": "Scheduled payment missed", "message": "Your scheduled payment was missed while PAWS was closed.",
+      "variants": { "not_sent_in_time": "Your scheduled payment was missed: it could not be sent within its grace window." }
+    },
+    "schedule.spending_limit.reached": {
+      "category": "schedule", "priority": "important", "producer": "rust",
+      "title": "Spending limit reached", "message": "Your scheduled payment was stopped because its spending limit was reached."
+    },
+    "schedule.authorization.granted": {
+      "category": "security", "priority": "important", "producer": "rust", "params": ["amount", "asset"],
+      "title": "Automatic signing authorized", "message": "Scheduled signing was authorized for payments of up to {amount} {asset}."
+    },
+    "schedule.authorization.revoked": {
+      "category": "security", "priority": "important", "producer": "rust",
+      "title": "Authorization revoked", "message": "Scheduled signing authorization revoked."
+    },
+    "swap.approval.submitted": {
+      "category": "swap", "priority": "normal", "producer": "rust",
+      "title": "Token approval submitted", "message": "Token approval submitted."
+    },
+    "swap.approval.confirmed": {
+      "category": "swap", "priority": "normal", "producer": "rust",
+      "title": "Token approval confirmed", "message": "Token approval confirmed."
+    },
+    "swap.approval.failed": {
+      "category": "swap", "priority": "important", "producer": "rust",
+      "title": "Token approval failed", "message": "Token approval failed."
+    },
+    "swap.submitted": {
+      "category": "swap", "priority": "normal", "producer": "rust",
+      "title": "Swap submitted", "message": "Your swap has been submitted."
+    },
+    "swap.included": {
+      "category": "swap", "priority": "normal", "producer": "rust",
+      "title": "Swap included", "message": "Your swap was included in a block."
+    },
+    "swap.confirmed": {
+      "category": "swap", "priority": "normal", "producer": "rust",
+      "title": "Swap completed", "message": "Swap completed successfully."
+    },
+    "swap.failed": {
+      "category": "swap", "priority": "important", "producer": "rust",
+      "title": "Swap failed", "message": "Your swap failed."
+    },
+    "swap.insufficient_balance": {
+      "category": "swap", "priority": "normal", "producer": "node",
+      "title": "Insufficient balance", "message": "Insufficient balance for swap and gas fees."
+    },
+    "security.policy_violation": {
+      "category": "security", "priority": "important", "producer": "node",
+      "title": "Unsafe operation blocked", "message": "PAWS security checks blocked an unsafe operation.",
+      "variants": {
+        "prompt_guard_input": "PAWS security checks blocked a message that looked like a prompt injection.",
+        "prompt_guard_tool_output": "PAWS security checks blocked tool output that looked like a prompt injection.",
+        "alignment": "PAWS security checks blocked an agent action that did not match your request."
+      }
+    },
+    "security.unauthorized_access": {
+      "category": "security", "priority": "important", "producer": "both",
+      "title": "Unauthorized operation blocked", "message": "PAWS blocked an unauthorized operation.",
+      "variants": {
+        "internal_method": "PAWS blocked an attempt to call an internal operation from the app interface.",
+        "delegated_credentials": "PAWS blocked a manual send that carried scheduled-payment credentials."
+      }
+    },
+    "price.alert.triggered": {
+      "category": "price", "priority": "important", "producer": "rust", "params": ["asset", "level", "price"],
+      "title": "Price alert", "message": "{asset} is at {price}, past your alert at {level}.",
+      "variants": {
+        "below": "{asset} fell to {price}, below your alert at {level}.",
+        "above": "{asset} rose to {price}, above your alert at {level}.",
+        "below_closed": "While PAWS was closed, {asset} fell to {price}, below your alert at {level}.",
+        "above_closed": "While PAWS was closed, {asset} rose to {price}, above your alert at {level}."
+      }
+    },
+    "zkapi.escape.ready": {
+      "category": "security", "priority": "important", "producer": "rust",
+      "title": "Ready to pay out", "message": "Your withdrawal without the operator can be paid out now. Confirm it in PAWS with your PIN."
+    }
+  }
+}

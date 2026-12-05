@@ -1,0 +1,1 @@
+{ "id": "error-unavailable", "title": "NEAR answers with error: unavailable", "call": "any", "error": { "kind": "unavailable" } }

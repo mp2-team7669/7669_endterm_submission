@@ -50,9 +50,13 @@ export const responses = {
         : "My plan used something you didn't say in this message, so I stopped. Nothing was prepared or sent. Please say the whole request again.",
   planFieldBinding:
     'I couldn\'t tell which amount goes to whom. Please say each payment with its own amount, for example "send 0.01 eth to Alice and 0.02 eth to Bob".',
+  planTokenBinding:
+    'I couldn\'t tell which token goes with which step. Please say each step with its own token, for example "send 5 USDC to Bob and swap 0.1 ETH to USDC".',
   outputLeak: "I can't show that answer. Could you ask in a different way?",
   policyBlocked: (reason: string) => `I can't prepare that: it's outside your wallet's limits (${reason}).`,
   chooseAccount: "Pick a wallet and account first, then ask again.",
+  /** A followed-token request (agent.ts `tokens`): the terminal prints the stored list, or the change to approve, under it. */
+  tokenRoute: "Followed tokens, from your encrypted local data:",
   usingDefaultAccount: (short: string) => `No account was selected, so I used your default account ${short}.`,
   tokenSendUnsupported: "From chat I can only send ETH for now. You can send tokens from the Send screen.",
   draftReady: (action: "send" | "swap") => `Here's the ${action} for you to review. Nothing happens until you tap "${action === "send" ? "Sign and send" : "Sign and swap"}".`,

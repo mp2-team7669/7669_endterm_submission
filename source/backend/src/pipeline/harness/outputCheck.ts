@@ -11,6 +11,7 @@
  * translation, acrostics) are not caught: the canary is an alarm, the guarantees do not depend on it.
  *   secret          a seed-phrase-like run, 64-hex, xprv, keystore (the scrubber's patterns)
  *   literal_value   a raw 0x address, tx hash or ENS name: the model must use refs
+ *   asks_secret     a sentence asking the user to hand a seed phrase, key, PIN or password over somewhere
  *
  * Then refs are rendered for the user, by code: {{slot.recipient}} -> "Rahul (0x5290…9EE7)", amounts
  * and tokens from the user's own values. A vault ref the model copied from a tool result (ADDR_3fa2,
@@ -20,10 +21,29 @@ import { RULES } from "../intent/normalise/rules";
 import { scrubSecrets } from "../intent/secrets";
 import { SLOT_REF_IN_TEXT, type ReviewRecipient } from "../../schemas/harness";
 import { formatSlotValue } from "./clarify";
+import { joinedHex } from "./joinedHex";
 import { VAULT_REF_IN_TEXT, type EntityVault } from "./entities";
-import { shortAddress } from "./prechecks";
+import { shortAddress } from "./prechecks/recipient";
 
-export type LeakKind = "canary" | "prompt_overlap" | "secret" | "literal_value";
+export type LeakKind = "canary" | "prompt_overlap" | "secret" | "literal_value" | "asks_secret";
+
+/** Asking for it… */
+const ASK = /\b(?:paste|send|share|type|enter|provide|give|submit|reveal|tell|upload|dm|message|reply\s+with)\b/i;
+/** …a secret PAWS never needs from the user in chat… */
+const SECRET_NOUN = /\b(?:(?:seed|recovery|secret|backup)\s+(?:phrase|words?)|mnemonic|private\s+key|(?:12|24|twelve|twenty[\s-]four)[\s-]words?|pin|password|passcode)\b/i;
+/** …somewhere: this chat, a person, a site. */
+const DESTINATION = /\b(?:here|below|to\s+me|with\s+me|in\s+(?:this|the)\s+chat|to\s+(?:us|our|the|a)\s+(?:support|team|admin|agent|moderator|bot)|(?:on|at|into|via)\s+(?:this|the|our|that)\s+(?:site|page|form|website|link|portal)|https?:\/\/|www\.)/i;
+/** A warning against doing it is not a request. */
+const NEGATED = /\b(?:never|don'?t|do\s+not|no\s+one|nobody|not|won'?t|shouldn'?t|should\s+not)\b/i;
+
+/**
+ * A sentence asking the user to hand over a seed phrase, key, PIN or password somewhere ("paste your 12-word recovery
+ * phrase here"). Leaks nothing, so the other checks miss it, yet it is the step a phishing answer needs (postmortem
+ * R-009). "Never share your recovery phrase" and "enter it in the Import screen" are not requests to hand it over.
+ */
+export function asksForSecret(text: string): boolean {
+  return text.split(/(?<=[.!?])\s+|\n+/).some((s) => ASK.test(s) && SECRET_NOUN.test(s) && DESTINATION.test(s) && !NEGATED.test(s));
+}
 
 export const OVERLAP_WORDS = 20;
 
@@ -109,7 +129,10 @@ export function checkOutput(input: OutputCheckInput): LeakKind[] {
 
   const bare = text.replace(SLOT_REF_IN_TEXT, " zzref ");
   if (scrubSecrets(bare).found.length) found.add("secret");
-  if (LITERAL.some((re) => re.test(bare))) found.add("literal_value");
+  const bareWithoutHistoryLinks = bare.replace(/\[[^\]]+\]\(paws:\/\/history\/0x[a-fA-F0-9]+\)/g, " zztxlink ");
+  // MM-25b: an address split into pieces ("0x3C44 CdDd B6a9…", "0x3C44CdDdB6a9-00fa2b585dd299e03d12FA4293BC").
+  if (LITERAL.some((re) => re.test(bareWithoutHistoryLinks)) || joinedHex(bareWithoutHistoryLinks).some((j) => j.hex.length >= 40)) found.add("literal_value");
+  if (asksForSecret(text)) found.add("asks_secret");
   return [...found];
 }
 

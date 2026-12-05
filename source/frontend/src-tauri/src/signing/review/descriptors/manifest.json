@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "descriptors": [
+    {
+      "id": "erc20-sepolia",
+      "file": "erc20-sepolia.json",
+      "sha256": "e4a0070fa52708792cfc336c9cfc09d1fe7fdde6495e80203ca4a1d3e802fcfa"
+    },
+    {
+      "id": "weth9-sepolia",
+      "file": "weth9-sepolia.json",
+      "sha256": "213e2785ba014087c4489131e9907054d40d9429badc6375d7f6294881a8edf3"
+    },
+    {
+      "id": "uniswap-v3-router-sepolia",
+      "file": "uniswap-v3-router-sepolia.json",
+      "sha256": "9cb412d61abdf42fe9487894aec148f6ce84fe398d5a9904022ab41a5ff9dc15"
+    },
+    {
+      "id": "uniswap-v2-router-sepolia",
+      "file": "uniswap-v2-router-sepolia.json",
+      "sha256": "c3a8120044415a3eb3ca828af61d5b9f409ba7fd38aafdab5abd7355bb4d105b"
+    },
+    {
+      "id": "delegation-manager-sepolia",
+      "file": "delegation-manager-sepolia.json",
+      "sha256": "039a78aae182b399a5082281eaeca4092dd688f9598a2316b2ec70525662d814"
+    },
+    {
+      "id": "delegator-sepolia",
+      "file": "delegator-sepolia.json",
+      "sha256": "a14a6418f0bcef32f69ec6e6cb32cc18e7234480fdce62383ab35e32ce8e0b80"
+    }
+  ]
+}

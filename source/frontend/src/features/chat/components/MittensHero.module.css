@@ -1,0 +1,164 @@
+/*
+ * The hero is a size container: the kitten and the headline are sized from the width the chat
+ * column actually has (not the window), so the three Figma lines always fit beside Mittens.
+ */
+.hero {
+  --art: clamp(calc(160 * var(--u)), min(44cqi, 36vh), calc(420 * var(--u)));
+  --gap: var(--space-8);
+  container-type: inline-size;
+  width: 100%;
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap);
+}
+
+.greeting {
+  margin: 0;
+  color: var(--color-heading);
+  /* "How can I help with" is ~9.5em wide; fit it into the space left of the kitten. */
+  font-size: clamp(calc(20 * var(--u)), calc((100cqi - var(--art) - var(--gap)) / 9.6), calc(52 * var(--u)));
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+/* Keep the three Figma lines; the font scales instead of re-wrapping (wraps only at the minimum size). */
+.line {
+  display: block;
+  text-wrap: balance;
+}
+
+/* The kitten images (512×512) already include the soft blue halo. Both poses are stacked; hover crossfades. */
+.art {
+  position: relative;
+  width: var(--art);
+  aspect-ratio: 1;
+  flex: none;
+}
+
+.calm,
+.excited,
+.darkMode,
+.maxPrivacy {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* Same size and place as the cat in the listening / curious animations, so it does not jump when they start. */
+  transform: translateY(6%) scale(0.76);
+  transition: opacity 200ms ease-out;
+}
+
+.excited {
+  opacity: 0;
+}
+
+.darkMode,
+.maxPrivacy {
+  display: none;
+}
+
+.art:hover .excited {
+  opacity: 1;
+}
+
+.art:hover .calm {
+  opacity: 0;
+}
+
+:global(html[data-theme="dark"]) .calm,
+:global(html[data-theme="dark"]) .excited,
+:global(html[data-max-privacy="true"]) .calm,
+:global(html[data-max-privacy="true"]) .excited {
+  display: none;
+}
+
+:global(html[data-theme="dark"]) .darkMode {
+  display: block;
+}
+
+:global(html[data-max-privacy="true"]) .darkMode {
+  display: none;
+}
+
+:global(html[data-max-privacy="true"]) .maxPrivacy {
+  display: block;
+}
+
+/* Too narrow for side by side (very small column only): kitten above, headline across the full width. */
+@container (max-width: 380px) {
+  .inner {
+    flex-direction: column-reverse;
+    gap: var(--space-4);
+  }
+
+  .greeting {
+    font-size: clamp(calc(20 * var(--u)), calc(100cqi / 9.6), calc(44 * var(--u)));
+  }
+}
+
+@supports not (container-type: inline-size) {
+  .greeting {
+    font-size: var(--text-hero);
+  }
+}
+
+/* Text-only pages while Mittens listens or leans in: the kitten sits above the headline. */
+.stacked {
+  flex-direction: column-reverse;
+  --art: calc(120 * var(--u));
+}
+
+/* Text-only greeting (menu screens): the headline gets the whole width. */
+.noArt {
+  --art: 0px;
+  --gap: 0px;
+}
+
+/* Phone: the wireframe's greeting, the 80 px kitten left of two lines of text. */
+:global(:root[data-phone]) .hero {
+  --art: 80px;
+  --gap: 16px;
+}
+
+:global(:root[data-phone]) .inner {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+:global(:root[data-phone]) .greeting {
+  flex: 1;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 22px;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+:global(:root[data-phone]) .line:first-child {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 25px;
+}
+
+/* "How can I help with / your wallet today?" run as one paragraph that wraps in the space it has. */
+:global(:root[data-phone]) .line:not(:first-child) {
+  display: inline;
+}
+
+:global(:root[data-phone]) .line:not(:first-child)::after {
+  content: " ";
+}
+
+/* Listening / curious: the animation replaces the stills. */
+.art[data-mood] img {
+  visibility: hidden;
+}
+

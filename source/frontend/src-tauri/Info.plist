@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the macOS app bundle by tauri build, and embedded in dev builds (pnpm dev). macOS shows this text in its
+  own microphone permission dialog the first time the chat's voice input records; without it, macOS refuses the
+  microphone. The webview grants the page's request itself (wry, no permission handler set): this dialog is the only
+  prompt. docs/voice-input.md#desktop-app
+-->
+<plist version="1.0">
+<dict>
+  <!-- Gift links (paws://gift/v1#...) open PAWS; Rust takes them (lib.rs, RunEvent::Opened). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.paws.frontend.gift</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>paws</string>
+      </array>
+    </dict>
+  </array>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>PAWS uses your microphone to transcribe voice commands locally for wallet interactions. The audio never leaves this computer.</string>
+</dict>
+</plist>

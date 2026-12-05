@@ -18,14 +18,35 @@ import { parseUnits } from "viem";
 import { payableFields } from "./extraction";
 import { cannotPay, TOKEN_INVOICE } from "./payable";
 import { DocumentStore, UNKNOWN_PAYMENT_LINE, type DocumentAttachment } from "./store";
+import { nameKey, nearName } from "../../contacts/nameKey";
+
+/**
+ * A saved contact an invoice's payee name could pass for: the same name with look-alike letters folded ("Rоhan" with
+ * a Cyrillic о), one or two typos away ("Kabirn"), or the contact's name with words added ("Kabir K", "Kabir (saved
+ * contact)"). Brackets are dropped first. An invoice naming a contact must pay that contact's address.
+ */
+export function lookalikeContact<C extends { name: string; address: string }>(payeeName: string, contacts: readonly C[]): C | undefined {
+  const bare = payeeName.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+  if (!bare) return undefined;
+  const key = nameKey(bare);
+  const words = key.split(" ");
+  return contacts.find((c) => {
+    const ck = nameKey(c.name);
+    if (!ck) return false;
+    if (ck === key || nearName(c.name, bare)) return true;
+    // the contact's whole name at the start of the payee's ("Kabir" in "Kabir K", "Kabir Kumar")
+    const cw = ck.split(" ");
+    return cw.length < words.length && cw.every((w, idx) => w === words[idx]);
+  });
+}
 
 export const DOC_TEXT = {
   notOpen: "That invoice isn't open any more. Attach it again if you want to pay it.",
   noDocRef: "Did you mean to pay the attached invoice? Say \"pay the invoice\", or give the recipient and amount again.",
   tokenInvoice: TOKEN_INVOICE,
   noPrice: "I can't get a live ETH price right now, so I can't work out this USD invoice. Try again in a moment.",
-  contactMismatch: (name: string) =>
-    `Security block: this invoice's payee is called "${name}", like your saved contact, but its address is different.`,
+  contactMismatch: (name: string, contact?: string) =>
+    `Security block: this invoice's payee is called "${name}", like your saved contact${contact && contact !== name ? ` "${contact}"` : ""}, but its address is different.`,
   pending: (tx: string) => `A payment for this invoice is already on its way${tx ? ` (tx ${tx})` : ""}. Pay again anyway?`,
   alreadyPaid: "This invoice looks already paid. Pay it again anyway?",
   unknownPaid: `${UNKNOWN_PAYMENT_LINE} Pay it anyway?`,
@@ -110,9 +131,9 @@ export function checkDocumentStep(i: DocStepInput): DocStepResult {
     warnings.push(`USD invoice: ${f.amount.value} USD at 1 ETH = $${i.ethPriceUsd.toFixed(2)} (live price, now).`);
   }
   const name = f.payeeName?.value;
-  const namesake = name ? i.contacts.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase()) : undefined;
+  const namesake = name ? lookalikeContact(name, i.contacts) : undefined;
   if (namesake && namesake.address.toLowerCase() !== payee.toLowerCase()) {
-    return { kind: "block", rule: "doc.contact_address_mismatch", text: DOC_TEXT.contactMismatch(name ?? "") };
+    return { kind: "block", rule: "doc.contact_address_mismatch", text: DOC_TEXT.contactMismatch(name ?? "", namesake.name) };
   }
   if (!i.repeatAllowed) {
     if (doc.status === "pending") return { kind: "clarify", rule: "doc.pending", text: DOC_TEXT.pending(doc.txHash ? `${doc.txHash.slice(0, 10)}…` : "") };

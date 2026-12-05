@@ -1,0 +1,83 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: calc(400 * var(--u));
+}
+
+.heading {
+  margin: 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.option:hover:not(.selected) {
+  background: var(--color-tile);
+}
+
+.selected {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.description {
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+/* Phone: never wider than the screen, 44px rows. */
+:global(:root[data-phone]) .list {
+  width: min(400px, calc(100vw - 32px));
+}
+
+:global(:root[data-phone]) .option {
+  min-height: 44px;
+}
+
+.option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.optionAction {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

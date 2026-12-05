@@ -1,0 +1,369 @@
+/* Expenditures. Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+/* Week / Month / Year, like Screen Time's segmented control. */
+.segments {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.segment {
+  flex: 1;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.segment[aria-selected="true"] {
+  background: var(--color-surface-raised);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+  font-weight: 600;
+}
+
+.range {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+
+.step {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.step:hover:not(:disabled) {
+  background: var(--color-menu-box);
+}
+
+.step:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.flip {
+  transform: scaleX(-1);
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+/* The average on the left, the Bar graph / Pie chart switch on the right. */
+.summaryRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.summary {
+  display: grid;
+  gap: 2px;
+}
+
+.caption {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.total {
+  color: var(--color-heading);
+  font-size: max(24px, calc(44 * var(--u)));
+  font-weight: 700;
+}
+
+.chart {
+  display: flex;
+  margin-bottom: var(--space-3);
+  align-items: flex-end;
+  gap: 3px;
+  height: calc(180 * var(--u));
+  min-height: 120px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+.column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bar {
+  display: flex;
+  flex-direction: column-reverse;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+  transition: opacity 120ms ease;
+}
+
+.bar > span {
+  flex-basis: 0;
+}
+
+.bar[data-dim="true"] {
+  opacity: 0.35;
+}
+
+.column[aria-pressed="true"] .tick {
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+.tick {
+  position: relative;
+  /* Below the axis line, so the line never cuts through the labels. */
+  top: 8px;
+  height: 0;
+  margin-top: 4px;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.list {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.glyph {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  font-size: 20px;
+}
+
+.itemBody {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.itemHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-weight: 600;
+}
+
+.track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-menu-box);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+
+.count {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.count:hover {
+  color: var(--color-primary);
+}
+
+.empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+
+/* Test data switch */
+.testRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.testToggle {
+  padding: 4px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.testToggle[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.testToggle:disabled {
+  cursor: default;
+}
+
+/* 3D pie */
+.pie {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
+.pieSvg {
+  flex: none;
+  width: min(100%, 260px);
+  height: auto;
+  filter: drop-shadow(0 6px 8px rgb(0 0 0 / 25%));
+}
+
+.legend {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 140px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-md);
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legendName {
+  flex: 1;
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+/* Bar graph / Pie chart switch */
+.views {
+  display: flex;
+  gap: 4px;
+  flex: none;
+  align-self: flex-start;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.view {
+  padding: 4px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.view[aria-selected="true"] {
+  background: var(--color-surface-raised);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+  font-weight: 600;
+}

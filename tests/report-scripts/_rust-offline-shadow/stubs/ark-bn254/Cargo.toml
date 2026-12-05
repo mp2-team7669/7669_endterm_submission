@@ -1,0 +1,5 @@
+# Build-only stub (offline audit build). See ../../make-shadow.mjs.
+[package]
+name = "ark-bn254"
+version = "0.5.0"
+edition = "2021"

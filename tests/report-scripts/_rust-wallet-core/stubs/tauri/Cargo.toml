@@ -1,0 +1,9 @@
+# Build-only stub (offline audit build, see ../../make-core.mjs). Replaces the `tauri` crate for the few
+# items the compiled PAWS modules name: #[tauri::command], tauri::State, tauri::async_runtime.
+[package]
+name = "tauri"
+version = "2.0.0"
+edition = "2021"
+[dependencies]
+tauri-macros-stub = { path = "../tauri-macros" }
+tokio = { version = "1", features = ["rt-multi-thread"] }

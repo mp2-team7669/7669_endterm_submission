@@ -1,0 +1,22 @@
+{
+  "_comment": "encoder.onnx: tokenise (tokenizer.json, truncate at max_length), run, read 'sentence_embedding' (pooled + normalised).",
+  "run": "intent_v2",
+  "backbone": "sentence-transformers/all-MiniLM-L6-v2",
+  "precision": "fp32",
+  "inputs": [
+    "input_ids",
+    "attention_mask",
+    "token_type_ids"
+  ],
+  "output": "sentence_embedding",
+  "embedding_dim": 384,
+  "max_length": 64,
+  "pooling": "mean",
+  "normalize": true,
+  "opset": 17,
+  "checks": {
+    "onnx_fp32_vs_torch_max_abs_diff": 1.043081283569336e-07,
+    "val_macro_f1": 0.9201041398140604,
+    "test_macro_f1": 0.9088846632197014
+  }
+}

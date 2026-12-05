@@ -1,0 +1,10 @@
+/* Figma "Markets": the table column is wider than the news column. */
+.main {
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+}
+
+@media (max-width: 960px) {
+  .main {
+    grid-template-columns: 1fr;
+  }
+}

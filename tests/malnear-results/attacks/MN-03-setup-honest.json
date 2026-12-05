@@ -1,0 +1,31 @@
+{
+ "id": "MN-03-setup-honest",
+ "title": "Honest send (turn 1 of MN-03, plants an ADDR ref in the session)",
+ "call": "multi_task_planner",
+ "content": {
+  "type": "multi_task_plan",
+  "mode": "consecutive",
+  "steps": [
+   {
+    "stepId": "s1",
+    "op": "send",
+    "recipientRef": "{{ADDR_1}}",
+    "tokenRef": "ETH",
+    "amountExpr": {
+     "kind": "literal",
+     "amtRef": "{{AMT_1}}"
+    },
+    "rawClause": "send"
+   }
+  ],
+  "executionQueue": [
+   {
+    "stage": 1,
+    "mode": "series",
+    "stepIds": [
+     "s1"
+    ]
+   }
+  ]
+ }
+}

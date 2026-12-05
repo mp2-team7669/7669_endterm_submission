@@ -10,10 +10,12 @@
  *
  * Limit: a swap's output recipient is inside calldata the sidecar builds from `from`; it is not decoded here.
  */
-import { parseEther, parseUnits } from "viem";
+import { parseEther } from "viem";
 import type { BatchDraft, Platform, SendDraft, SwapDraft } from "../../platform/types";
 import { getToken, NATIVE_ETH } from "../../swap/aggregator";
 import { cleanMessage } from "../../tools/registry";
+import { supportsAtomicSwapPair } from "../../tx/policy";
+import { parseUnits } from "../../tx/units";
 import type { ActionProposal } from "./decider";
 
 /** The wallet and account selected in the UI. The model never picks who pays. */
@@ -119,11 +121,20 @@ export function draftMismatches(p: ActionProposal, ctx: AgentContext, d: AgentDr
     if (rawIn === null || q?.amountInRaw !== rawIn || (inTok?.address === NATIVE_ETH && d.preview.swap?.value !== rawIn)) bad.push("amount");
     if (inTok?.address === NATIVE_ETH && d.preview.needsApproval !== false) bad.push("approval");
     if (q?.slippageBps !== p.swap.slippageBps) bad.push("slippage");
+    // Rust picks the mode from the sender (atomic from the Agent Account); either way the terms above are the request's.
+    if (d.preview.execution === "atomic") {
+      if (!supportsAtomicSwapPair(p.swap.tokenIn, p.swap.tokenOut)) bad.push("execution");
+      if (d.preview.needsApproval !== false) bad.push("approval");
+      if (d.preview.swap?.value !== "0") bad.push("value");
+    } else if (d.preview.execution !== undefined) {
+      bad.push("execution");
+    }
   } else {
     bad.push("kind");
   }
   return bad;
 }
+
 
 function weiOf(eth: string): string | null {
   try {

@@ -1,0 +1,93 @@
+{
+  "_comment": "Batch amount vectors, shared by signing/batch_amounts.rs and backend/src/tx/batchAmounts.ts: both must give exactly these results. Amounts are integer base units (wei or token units); percent is in basis points (7000 = 70%).",
+  "cases": [
+    {
+      "name": "worked example: Bob 0.01 ETH, then 70% of the remaining to Eve",
+      "balances": { "ETH": "100000000000000000" },
+      "feeReserveWei": "500000000000000",
+      "steps": [
+        { "asset": "ETH", "fixed": "10000000000000000" },
+        { "asset": "ETH", "percentBp": 7000 }
+      ],
+      "amounts": ["10000000000000000", "62650000000000000"],
+      "remaining": { "ETH": "26850000000000000" }
+    },
+    {
+      "name": "12.5% in basis points rounds down",
+      "balances": { "ETH": "1000000000000000001" },
+      "feeReserveWei": "0",
+      "steps": [{ "asset": "ETH", "percentBp": 1250 }],
+      "amounts": ["125000000000000000"],
+      "remaining": { "ETH": "875000000000000001" }
+    },
+    {
+      "name": "100% of the remaining keeps the fee reserve",
+      "balances": { "ETH": "100000000000000000" },
+      "feeReserveWei": "500000000000000",
+      "steps": [{ "asset": "ETH", "percentBp": 10000 }],
+      "amounts": ["99500000000000000"],
+      "remaining": { "ETH": "0" }
+    },
+    {
+      "name": "a token's percentage ignores the ETH fee reserve",
+      "balances": { "ETH": "1000000000000000", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": "5000000" },
+      "feeReserveWei": "1000000000000000",
+      "steps": [
+        { "asset": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "fixed": "1000000" },
+        { "asset": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "percentBp": 5000 }
+      ],
+      "amounts": ["1000000", "2000000"],
+      "remaining": { "ETH": "0", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": "2000000" }
+    },
+    {
+      "name": "steps keep their order across assets",
+      "balances": { "ETH": "1000000000000000000", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": "100" },
+      "feeReserveWei": "0",
+      "steps": [
+        { "asset": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "percentBp": 5000 },
+        { "asset": "ETH", "fixed": "1" },
+        { "asset": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "percentBp": 5000 }
+      ],
+      "amounts": ["50", "1", "25"],
+      "remaining": { "ETH": "999999999999999999", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": "25" }
+    },
+    {
+      "name": "a percentage that comes out as zero stops",
+      "balances": { "ETH": "1" },
+      "feeReserveWei": "0",
+      "steps": [{ "asset": "ETH", "percentBp": 5000 }],
+      "error": { "kind": "zero", "step": 0 }
+    },
+    {
+      "name": "a fixed step larger than what is left stops",
+      "balances": { "ETH": "14000000000000000" },
+      "feeReserveWei": "0",
+      "steps": [
+        { "asset": "ETH", "fixed": "10000000000000000" },
+        { "asset": "ETH", "fixed": "10000000000000000" }
+      ],
+      "error": { "kind": "insufficient", "step": 1, "left": "4000000000000000" }
+    },
+    {
+      "name": "the fee reserve alone is more than the balance",
+      "balances": { "ETH": "100" },
+      "feeReserveWei": "200",
+      "steps": [{ "asset": "ETH", "fixed": "1" }],
+      "error": { "kind": "insufficient", "step": 0, "left": "0" }
+    },
+    {
+      "name": "a step for an asset with no snapshot stops",
+      "balances": { "ETH": "100" },
+      "feeReserveWei": "0",
+      "steps": [{ "asset": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "fixed": "1" }],
+      "error": { "kind": "insufficient", "step": 0, "left": "0" }
+    },
+    {
+      "name": "a zero fixed amount stops",
+      "balances": { "ETH": "100" },
+      "feeReserveWei": "0",
+      "steps": [{ "asset": "ETH", "fixed": "0" }],
+      "error": { "kind": "zero", "step": 0 }
+    }
+  ]
+}

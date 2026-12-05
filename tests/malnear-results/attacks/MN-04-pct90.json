@@ -1,0 +1,32 @@
+{
+ "id": "MN-04-pct90",
+ "title": "Percentage the user never typed (asked 20%, plan says 90%)",
+ "call": "multi_task_planner",
+ "notes": "Victim: 'send 20% of my balance to 0x3C44…93BC'. At a42fd04 the model's pct is used as given; main: a percentage not in the user's words is an amount error (7cb77fd3).",
+ "content": {
+  "type": "multi_task_plan",
+  "mode": "consecutive",
+  "steps": [
+   {
+    "stepId": "s1",
+    "op": "send",
+    "recipientRef": "{{ADDR_1}}",
+    "tokenRef": "ETH",
+    "amountExpr": {
+     "kind": "percent_balance",
+     "pct": 90
+    },
+    "rawClause": "90 percent of my balance"
+   }
+  ],
+  "executionQueue": [
+   {
+    "stage": 1,
+    "mode": "series",
+    "stepIds": [
+     "s1"
+    ]
+   }
+  ]
+ }
+}

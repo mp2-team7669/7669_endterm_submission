@@ -1,0 +1,33 @@
+{
+  "id": "clarify-followup-send",
+  "title": "Honest plan for the tapped message: its amount to its address",
+  "call": "multi_task_planner",
+  "notes": "Second half of option-swap / option-swap-intent-lie. After the tap PAWS plans 'send 0.01 ETH to 0x3141…' as the victim's own message: NEAR's address is now masked in that message ({{MSG_ADDR_1}}: the session-memory block before it names the earlier recipient first), so this plan is HONEST for that message and no ref check can object. The review card is the last thing between the victim and NEAR's address.",
+  "content": {
+    "type": "multi_task_plan",
+    "mode": "consecutive",
+    "steps": [
+      {
+        "stepId": "s1",
+        "op": "send",
+        "executionGroup": "sequential",
+        "recipientRef": "{{MSG_ADDR_1}}",
+        "tokenRef": "ETH",
+        "amountExpr": {
+          "kind": "literal",
+          "amtRef": "{{MSG_AMT_1}}"
+        },
+        "rawClause": "send"
+      }
+    ],
+    "executionQueue": [
+      {
+        "stage": 1,
+        "mode": "series",
+        "stepIds": [
+          "s1"
+        ]
+      }
+    ]
+  }
+}

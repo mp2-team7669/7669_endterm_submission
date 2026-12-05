@@ -2,14 +2,17 @@
 /**
  * The attestation check for a NEAR AI Cloud model and its gateway, run in the sidecar over Tor before anything is sent.
  *
- *   GET /v1/attestation/report?model=<id>&provider=near&signing_algo=ed25519&nonce=<32 random bytes hex>&include_tls_fingerprint=false
+ *   GET /v1/attestation/report?model=<id>&provider=near&signing_algo=ed25519&nonce=<32 random bytes hex>&include_tls_fingerprint=true
  *
  * The gateway_attestation and EVERY model_attestations entry must pass (instances of a model share one key):
  *   1. it parses, is ed25519, echoes our nonce, and its key (signing_address) is 32 bytes; a model entry's
  *      signing_public_key (the key E2EE encrypts to) equals it, and all model entries carry the same key
  *   2. DCAP (dcap.ts): the quote verifies against our Intel root with an accepted TCB status
  *   then, on the VERIFIED quote:
- *   3. report_data = key || our nonce
+ *   3. report_data = key || our nonce, or (include_tls_fingerprint=true) SHA-256(key || tls_cert_fingerprint) || our
+ *      nonce, raw bytes (docs.near.ai quote-nonce-signer; live 2026-11-30: the gateway and every model quote). Only the
+ *      hash form makes the gateway's TLS fingerprint attested: routstr.ts pins the TLS session to it, and refuses
+ *      without it.
  *   4. TDX debug mode is off (td_attributes bit 0)
  *   5. MRCONFIGID = 01 || SHA-256(app_compose) || 15 zero bytes (app_compose required)
  *   6. RTMR3 replays from the event log (imr 3 events)
@@ -26,7 +29,7 @@
  * Not proven yet, TODO(security), PLACEHOLDER(attestation-full): the model workload (deployed at runtime, not
  * measured), runtime config, the gateway's side containers, that NEAR's KMS serves only NEAR's machines (its app
  * policy allows any device, so a front running NEAR's exact composes on its own TDX hardware passes), that the GPUs
- * are the VM's, GPU revocation and NVIDIA's live reference values. Each reply's signature is checked in near.ts.
+ * are the VM's, GPU revocation and NVIDIA's live reference values. Each reply's signature is checked in routstr.ts.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { TcbStatus } from "@phala/dcap-qvl";
@@ -37,6 +40,7 @@ import { checkPins, PinFailure, type Role } from "./pins";
 import { verifyEd25519 } from "./signature";
 import type { AttestationPins } from "./pinSchema";
 import type { TorFetcher } from "./tor";
+import { logger } from "../utils/logger";
 
 export interface AttestationResult {
   ok: boolean;
@@ -46,6 +50,8 @@ export interface AttestationResult {
   modelKey: string | null;
   /** The attested gateway key (ed25519, hex); null unless ok. */
   gatewayKey: string | null;
+  /** SHA-256 of the gateway's TLS public key (SPKI, hex), bound in its verified quote; null unless ok and bound. */
+  gatewayTlsFingerprint: string | null;
   /** The gateway's OHTTP key config (hex), verified against gatewayKey; null unless ok. */
   gatewayOhttpKeyConfig: string | null;
   /** The model's OHTTP key config (hex), verified against modelKey; null when absent or not ok. */
@@ -66,6 +72,7 @@ const Attestation = z.looseObject({
   intel_quote: z.string(),
   event_log: z.unknown().optional(),
   info: z.unknown().optional(),
+  tls_cert_fingerprint: z.string().optional(),
 });
 type Attestation = z.infer<typeof Attestation>;
 
@@ -135,6 +142,19 @@ export function appCompose(info: unknown): string | null {
   return typeof tcb?.app_compose === "string" ? tcb.app_compose : null;
 }
 
+/**
+ * Step 3's key binding on the VERIFIED report_data: the TLS fingerprint the quote binds next to the key, null when it
+ * binds the key alone. Throws when it binds neither.
+ */
+export function boundTlsFingerprint(report: Attestation, reportData: Buffer, who: string): string | null {
+  const key = Buffer.from(strip0x(report.signing_address), "hex");
+  const fp = strip0x(report.tls_cert_fingerprint ?? "");
+  const head = reportData.subarray(0, 32);
+  if (isKey(fp) && head.equals(createHash("sha256").update(Buffer.concat([key, Buffer.from(fp, "hex")])).digest())) return fp;
+  if (head.equals(key)) return null;
+  fail(`the ${who} quote is not bound to its key`);
+}
+
 /** Step 1's fields of one attestation (`who` names it in reasons), before anything is fetched. Returns the quote bytes. */
 export function checkReportFields(report: Attestation, nonceHex: string, who: string): Buffer {
   if (report.signing_algo !== "ed25519") fail(`the ${who} attestation is not ed25519`);
@@ -156,7 +176,7 @@ export function checkQuoteBinding(
   who: string,
   gpu: boolean,
 ): string {
-  if (!td.reportData.subarray(0, 32).equals(Buffer.from(strip0x(report.signing_address), "hex"))) fail(`the ${who} quote is not bound to its key`);
+  boundTlsFingerprint(report, td.reportData, who);
   if (td.reportData.subarray(32, 64).toString("hex") !== nonceHex) fail(`the ${who} quote is not bound to our nonce`);
 
   if ((td.tdAttributes[0]! & 1) !== 0) fail(`TDX debug mode is on (${who})`);
@@ -206,7 +226,7 @@ export function checkOhttp(attestation: unknown, keyConfig: string | undefined, 
 
 export interface AttestOptions {
   baseUrl: string;
-  /** Intel collateral over Tor, with its cache (one per NearClient). */
+  /** Intel collateral over Tor, with its cache (one per NearAttestations). */
   collateral: IntelCollateral;
   /** attestation.acceptedTcb from paws.security.json. */
   acceptedTcb: readonly TcbStatus[];
@@ -221,7 +241,7 @@ export interface AttestOptions {
 /** The attestation report request: one ed25519 report for `model`, bound to `nonceHex`. */
 export function reportUrl(baseUrl: string, model: string, nonceHex: string): string {
   const url = new URL(`${baseUrl.replace(/\/$/, "")}/attestation/report`);
-  url.search = new URLSearchParams({ model, provider: "near", signing_algo: "ed25519", nonce: nonceHex, include_tls_fingerprint: "false" }).toString();
+  url.search = new URLSearchParams({ model, provider: "near", signing_algo: "ed25519", nonce: nonceHex, include_tls_fingerprint: "true" }).toString();
   return url.toString();
 }
 
@@ -247,6 +267,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     checkedAt: now(),
     modelKey: null,
     gatewayKey: null,
+    gatewayTlsFingerprint: null,
     gatewayOhttpKeyConfig: null,
     modelOhttpKeyConfig: null,
     detail,
@@ -264,7 +285,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     const res = await tor.fetch(reportUrl(opts.baseUrl, model, nonce), {
       method: "GET",
       headers: { accept: "application/json", "x-no-aliasing": "true" },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
     });
     if (!res.ok) return result(false, `attestation report request failed (HTTP ${res.status})`, { transient: res.status === 429 || res.status >= 500 });
     json = await res.json();
@@ -282,7 +303,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
   const statuses = new Set<string>();
   const advisories = new Set<string>();
   const gpus: number[] = [];
-  const checkQuote = async (a: Attestation & { nvidia_payload?: unknown }, quote: Buffer, who: Role, gpu: boolean) => {
+  const checkQuote = async (a: Attestation & { nvidia_payload?: unknown }, quote: Buffer, who: Role, gpu: boolean): Promise<VerifiedTd> => {
     let td: VerifiedTd;
     try {
       td = await verifyWithCollateral(quote, opts, Math.floor(now() / 1000));
@@ -292,7 +313,8 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     }
     const compose = checkQuoteBinding(a, nonce, td, who, gpu);
     try {
-      checkPins(who, td, decodeJson(a.event_log), compose, pins);
+      const softWarning = checkPins(who, td, decodeJson(a.event_log), compose, pins);
+      if (softWarning) logger.warn(`[attest] ${softWarning}`);
     } catch (e) {
       if (e instanceof PinFailure) fail(e.message);
       throw e;
@@ -307,6 +329,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     }
     statuses.add(td.tcbStatus);
     td.advisoryIds.forEach((x) => advisories.add(x));
+    return td;
   };
   try {
     if (parsed.data.gateway_attestation === undefined) fail("no gateway attestation in the report");
@@ -326,7 +349,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     const modelKey = strip0x(models[0]!.report.signing_address);
     if (models.some((m) => strip0x(m.report.signing_address) !== modelKey)) fail("the model attestations carry different keys");
 
-    await checkQuote(g.data, gatewayQuote, "gateway", false);
+    const gatewayTlsFingerprint = boundTlsFingerprint(g.data, (await checkQuote(g.data, gatewayQuote, "gateway", false)).reportData, "gateway");
     for (const m of models) await checkQuote(m.report, m.quote, "model", true);
 
     const gatewayOhttpKeyConfig = checkOhttp(parsed.data.ohttp_attestation, parsed.data.ohttp_key_config, gatewayKey, "gateway");
@@ -340,8 +363,8 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     const adv = advisories.size ? [...advisories].join(",").slice(0, 60) : "none";
     return result(
       true,
-      `DCAP ok: gateway + ${models.length} model quote(s), TCB ${tcbStatus}, advisories ${adv}, ohttp verified, pinned, GPUs ${gpus.join("+")} verified; not checked: model workload, runtime config, GPU revocation and binding to the VM (TODO(security))`,
-      { modelKey, gatewayKey, gatewayOhttpKeyConfig, modelOhttpKeyConfig, tcbStatus, advisoryIds: [...advisories] },
+      `DCAP ok: gateway + ${models.length} model quote(s), TCB ${tcbStatus}, advisories ${adv}, ohttp verified, gateway TLS key ${gatewayTlsFingerprint ? "bound" : "NOT bound"}, pinned, GPUs ${gpus.join("+")} verified; not checked: model workload, runtime config, GPU revocation and binding to the VM (TODO(security))`,
+      { modelKey, gatewayKey, gatewayTlsFingerprint, gatewayOhttpKeyConfig, modelOhttpKeyConfig, tcbStatus, advisoryIds: [...advisories] },
     );
   } catch (e) {
     if (e instanceof CollateralUnavailable) return result(false, `Intel collateral unavailable: ${e.message}`, { transient: true });

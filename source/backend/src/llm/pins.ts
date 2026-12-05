@@ -98,7 +98,7 @@ export function observePins(
     "app-id": ev("app-id"),
     "KMS (mr-kms)": ev("mr-kms"),
     "KMS (key-provider)": ev("key-provider"),
-    compose: composeTemplateHash(appCompose, rules),
+    compose: softComposeHash(appCompose, rules),
   };
 }
 
@@ -118,9 +118,24 @@ export function acceptedPins(role: Role, pins: AttestationPins): Record<Field, r
   };
 }
 
-/** Throws PinFailure naming the role and the first field that isn't pinned (never the values). */
-export function checkPins(role: Role, td: Parameters<typeof observePins>[1], events: unknown, appCompose: string, pins: AttestationPins): void {
+/** The compose template hash, or why it can't be read: NEAR's releases change the compose often, so it is a soft pin. */
+function softComposeHash(appCompose: string, rules: Pick<RolePins, "composeVariables" | "composeName">): string {
+  try {
+    return composeTemplateHash(appCompose, rules);
+  } catch (e) {
+    if (e instanceof PinFailure) return `unreadable: ${e.message}`;
+    throw e;
+  }
+}
+
+/**
+ * Throws PinFailure naming the role and the first hard field that isn't pinned (never the values). The compose is a
+ * soft pin (NEAR ships new composes often): a mismatch returns a warning instead of failing. The compose-hash event's
+ * binding to app_compose stays hard (observePins).
+ */
+export function checkPins(role: Role, td: Parameters<typeof observePins>[1], events: unknown, appCompose: string, pins: AttestationPins): string | undefined {
   const seen = observePins(role, td, events, appCompose, pins[role]);
   const accepted = acceptedPins(role, pins);
-  for (const field of FIELDS) if (!accepted[field].includes(seen[field])) fail(`the ${role}'s ${field} is not pinned`);
+  for (const field of FIELDS) if (field !== "compose" && !accepted[field].includes(seen[field])) fail(`the ${role}'s ${field} is not pinned`);
+  return accepted.compose.includes(seen.compose) ? undefined : `the ${role}'s compose is not pinned (soft check, continuing)`;
 }

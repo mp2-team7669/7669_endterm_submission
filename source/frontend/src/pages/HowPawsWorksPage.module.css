@@ -1,0 +1,208 @@
+/* How PAWS works (Figma "How PAWS works / Full page"): beige boxes on the menu background, black text. */
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(240 * var(--u)), 1fr));
+  gap: var(--space-4);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(380 * var(--u)), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  color: var(--color-text);
+}
+
+.summaryBox {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.bigIcon,
+.itemIcon {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.boxTitle {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.text,
+.small,
+.strong {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+
+.small {
+  font-size: var(--text-sm);
+}
+
+.strong {
+  color: var(--color-heading);
+  font-weight: 600;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border-strong);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table thead th {
+  border-bottom: 0;
+  background: var(--color-tile-hover);
+  color: var(--color-heading);
+  font-weight: 600;
+}
+
+.table tbody th {
+  color: var(--color-heading);
+  font-weight: 600;
+}
+
+.access {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.Blocked {
+  color: var(--color-negative);
+}
+
+.Allowed {
+  color: var(--color-positive);
+}
+
+.Masked {
+  color: var(--color-primary);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.itemBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.itemHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.itemTitle {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.details {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-orange);
+  font-size: var(--text-sm);
+}
+
+.details:hover {
+  text-decoration: underline;
+}
+
+
+/* ---- Phone (mobile/pages.tsx): one column, no outer frame, the two tables read as stacked cards. ---- */
+:global(:root[data-phone]) .page {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .summary,
+:global(:root[data-phone]) .pair {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .box {
+  padding: 16px;
+  border-radius: 16px;
+}
+
+:global(:root[data-phone]) .table,
+:global(:root[data-phone]) .table tbody,
+:global(:root[data-phone]) .table tr,
+:global(:root[data-phone]) .table th,
+:global(:root[data-phone]) .table td {
+  display: block;
+}
+
+:global(:root[data-phone]) .table thead {
+  display: none;
+}
+
+:global(:root[data-phone]) .table tr {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+:global(:root[data-phone]) .table th,
+:global(:root[data-phone]) .table td {
+  padding: 2px 0;
+  border: 0;
+}
+
+:global(:root[data-phone]) .table td:first-child {
+  color: var(--color-heading);
+  font-weight: 600;
+}

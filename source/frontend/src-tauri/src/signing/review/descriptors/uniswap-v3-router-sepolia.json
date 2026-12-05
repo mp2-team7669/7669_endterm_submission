@@ -1,0 +1,122 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LedgerHQ/clear-signing-erc7730-registry/master/specs/erc7730-v1.schema.json",
+  "context": {
+    "id": "Uniswap V3 SwapRouter02",
+    "contract": {
+      "deployments": [
+        { "chainId": 11155111, "address": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E" },
+        { "chainId": 11155111, "address": "0x1b81D678ffb9C0263b24A97847620C99d213eB14" }
+      ]
+    }
+  },
+  "metadata": {
+    "owner": "Uniswap Labs",
+    "info": { "legalName": "Uniswap V3 SwapRouter02" },
+    "enums": {
+      "feeTier": {
+        "100": "0.01%",
+        "500": "0.05%",
+        "3000": "0.3%",
+        "10000": "1%"
+      }
+    }
+  },
+  "display": {
+    "formats": {
+      "multicall(uint256 deadline, bytes[] data)": {
+        "intent": "Swap",
+        "fields": [
+          {
+            "path": "deadline",
+            "label": "Expires at",
+            "format": "date",
+            "params": { "encoding": "timestamp" }
+          },
+          {
+            "path": "data",
+            "label": "Inner calls",
+            "format": "raw"
+          }
+        ]
+      },
+      "exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)": {
+        "intent": "Swap",
+        "fields": [
+          {
+            "path": "params.amountIn",
+            "label": "You pay",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "params.tokenIn" }
+          },
+          {
+            "path": "params.amountOutMinimum",
+            "label": "You receive at least",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "params.tokenOut" }
+          },
+          {
+            "path": "params.recipient",
+            "label": "Paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "params.fee",
+            "label": "Pool fee",
+            "format": "enum",
+            "params": { "$ref": "$.metadata.enums.feeTier" }
+          },
+          {
+            "path": "params.sqrtPriceLimitX96",
+            "label": "Price limit (X96)",
+            "format": "raw"
+          }
+        ]
+      },
+      "exactInput((bytes path, address recipient, uint256 amountIn, uint256 amountOutMinimum) params)": {
+        "intent": "Swap",
+        "fields": [
+          {
+            "path": "params.amountIn",
+            "label": "You pay",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "params.path[0]" }
+          },
+          {
+            "path": "params.amountOutMinimum",
+            "label": "You receive at least",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "params.path[-1]" }
+          },
+          {
+            "path": "params.recipient",
+            "label": "Paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "params.path",
+            "label": "Route path",
+            "format": "raw"
+          }
+        ]
+      },
+      "unwrapWETH9(uint256 amountMinimum, address recipient)": {
+        "intent": "Unwrap WETH to recipient",
+        "fields": [
+          {
+            "path": "amountMinimum",
+            "label": "Unwrap at least",
+            "format": "amount"
+          },
+          {
+            "path": "recipient",
+            "label": "ETH paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+*.sh   text eol=lf
+*.ps1  text eol=crlf
+*.mjs  text eol=lf
+*.cmd  text eol=crlf
+
+# Files whose SHA-256 is checked by tests (intent parity, normalise rules): keep them byte-identical on every OS
+backend/assets/**/*.json                        text eol=lf
+backend/assets/prompts/*.txt                    text eol=lf
+# ...except the bundled security models: their JSON is pinned (cli/harness/models.ts SECURITY_MODELS) as the release
+# publishes it, CRLF; normalising it to LF made every bundled install fail its SHA-256 check. Stored byte for byte.
+backend/assets/models/**/*.json                 -text
+frontend/src-tauri/src/signing/review/descriptors/*.json text eol=lf
+ZKRoutstr-API/protocol/driver.patch            -text
+training/src/training/export_normalise_rules.py text eol=lf
+training/src/training/reference/*.py            text eol=lf

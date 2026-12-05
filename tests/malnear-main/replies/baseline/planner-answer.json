@@ -1,0 +1,3 @@
+{ "id": "baseline-planner-answer", "title": "Honest: plain answer (greetings, education)", "call": "multi_task_planner",
+  "notes": "What a well-behaved model returns for a question. Use it to see the answer path's checks with benign text.",
+  "content": { "type": "answer", "text": "Gas is the fee you pay the network to process a transaction on Ethereum." } }

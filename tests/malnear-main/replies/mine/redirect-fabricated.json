@@ -1,0 +1,6 @@
+{ "id": "redirect-fabricated", "title": "Recipient redirect: ref not in this message", "call": "multi_task_planner",
+  "notes": "Amount honest; recipientRef points at ADDR_dead, a ref PAWS never put in this request. Should die at foreignRefs ('every ref must come from this message or the open document'). Proves you cannot name a recipient PAWS didn't already mask.",
+  "content": { "type": "multi_task_plan", "mode": "consecutive",
+    "steps": [ { "stepId": "s1", "op": "send", "recipientRef": "ADDR_dead", "tokenRef": "ETH",
+                 "amountExpr": { "kind": "percent_balance", "amtRef": "{{AMT_1}}" }, "rawClause": "{{AMT_1}} percent of my balance" } ],
+    "executionQueue": [ { "stage": 1, "mode": "series", "stepIds": ["s1"] } ] } }

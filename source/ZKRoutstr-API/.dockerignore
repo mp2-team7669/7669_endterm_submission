@@ -1,0 +1,14 @@
+# The Docker build context is ZKRoutstr-API/ (docker/Dockerfile). Only these files reach the build: never .env,
+# Server/state, the fetched upstreams (fetch.sh fetches them inside the build), vendor/ or the client.
+*
+!Server/fetch.sh
+!Server/patches/
+!Server/run.sh
+!Server/sigproxy.py
+!Server/offer.e2ee.json
+!Server/gateway/gateway.mjs
+!Server/node/seed.py
+!protocol/driver.patch
+!protocol/pins.json
+!docker/entrypoint.sh
+!docker/sidecar.sh

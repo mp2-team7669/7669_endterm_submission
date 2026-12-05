@@ -24,6 +24,7 @@ import { z } from "zod";
 import { formatUnits } from "../../chain/balances";
 import { SEPOLIA, TOKEN_LISTS } from "../../chain/config";
 import { isAddress, normalizeAddress } from "../../chain/encoding";
+import { confusable } from "../../contacts/similarity";
 import type { Contacts } from "../../contacts/types";
 import { canonical, type EntityVault } from "../../pipeline/harness/entities";
 import { VERIFIED_TOKENS } from "../../pipeline/harness/mask";
@@ -34,6 +35,7 @@ import { MAX_QUERY } from "../../web/search";
 import { webSearchAllowed } from "../info";
 import { defineTool, type ToolDefinition } from "../registry";
 import { defaultBackends, type LlmToolBackends, type LlmToolPlatform } from "./backends";
+import { recentActivity, spendingByBucket, type ActivityTx, type Period } from "./activity";
 import { refArg } from "./reasons";
 
 export const LLM_TOOL_NAMES = [
@@ -45,6 +47,8 @@ export const LLM_TOOL_NAMES = [
   "llm.price",
   "llm.webSearch",
   "llm.holdingsSummary",
+  "llm.spendingByBucket",
+  "llm.recentActivity",
 ] as const;
 export type LlmToolName = (typeof LLM_TOOL_NAMES)[number];
 
@@ -75,6 +79,11 @@ export interface LlmToolDeps {
    * transfer history (chain/logs or the tracked-tx store). Without it, sentBefore is null.
    */
   sentBefore?: (account: string, address: string) => Promise<boolean | null>;
+  /**
+   * The account's recorded transactions (recipient, amount, token, bucket, status, time), for the two summary tools.
+   * Without it they answer that no history is available.
+   */
+  activity?: (account: string) => Promise<ActivityTx[]>;
 }
 
 /** A failure whose message is safe to show the model (no values). */
@@ -174,6 +183,23 @@ export function createLlmTools(deps: LlmToolDeps): ToolDefinition[] {
     if (usd === null || !/^\d+(\.\d+)?$/.test(usd)) return null;
     const [whole, frac = ""] = usd.split(".");
     return `${whole}.${frac.slice(0, 6) || "0"}`;
+  };
+
+  /** The account's recorded transactions, for the summary tools. */
+  const history = async (): Promise<ActivityTx[]> => {
+    if (!deps.activity) throw new ToolFail("No payment history is available for this account.");
+    return deps.activity(account());
+  };
+
+  /** USD price per symbol, for the symbols that have one. */
+  const priceTable = async (): Promise<Map<string, number>> => {
+    const m = new Map<string, number>();
+    try {
+      for (const p of await b.prices()) if (p.usd !== null && /^\d+(\.\d+)?$/.test(p.usd)) m.set(p.symbol.toUpperCase(), Number(p.usd));
+    } catch {
+      // no prices: every payment counts as unpriced
+    }
+    return m;
   };
 
   /** Runs a tool body; anything that is not a ToolFail becomes a fixed message (no RPC text, no values). */
@@ -327,7 +353,7 @@ export function createLlmTools(deps: LlmToolDeps): ToolDefinition[] {
         const contact = await deps.contacts.findByAddress(address);
         const code = await b.getCode(address);
         const kind = contact ? "saved contact" : code && code !== "0x" ? "contract" : "new address";
-        const possiblePoisoning = !contact && (await deps.contacts.list()).some((c) => looksLike(c.address.toLowerCase(), address!));
+        const possiblePoisoning = !contact && (await deps.contacts.list()).some((c) => confusable(c.address, address!));
         const sentBefore = deps.sentBefore && deps.account ? await deps.sentBefore(account(), address) : null;
         return { kind, possiblePoisoning, sentBefore };
       }),
@@ -382,6 +408,28 @@ export function createLlmTools(deps: LlmToolDeps): ToolDefinition[] {
           shares: total > 0n ? valued.map((v) => ({ token: v.symbol, sharePct: roughPct(v.micro, total) })) : [],
           unpriced,
         };
+      }),
+    }),
+
+    defineTool({
+      name: "llm.spendingByBucket",
+      description: "How the account's spending splits over the user's spending buckets (food, travel, ...) in the last \"week\" or \"month\": per bucket a payment count, a rough share and a size word (tiny to very_large). Never returns amounts.",
+      args: z.strictObject({ period: z.enum(["week", "month"]).describe('"week" or "month"') }),
+      run: safe("read the spending", async ({ period }) => {
+        const txs = await history();
+        const prices = await priceTable();
+        return spendingByBucket(txs, (t) => prices.get(t.toUpperCase()) ?? null, period as Period);
+      }),
+    }),
+
+    defineTool({
+      name: "llm.recentActivity",
+      description: 'What the account did in the last "week" or "month", as counts only: sends, swaps, pending, failed, how many recipients (and how many of them new), and a size word for the biggest payment.',
+      args: z.strictObject({ period: z.enum(["week", "month"]).describe('"week" or "month"') }),
+      run: safe("read the recent activity", async ({ period }) => {
+        const txs = await history();
+        const prices = await priceTable();
+        return recentActivity(txs, (t) => prices.get(t.toUpperCase()) ?? null, period as Period);
       }),
     }),
   ];
@@ -439,11 +487,4 @@ export function createLlmTools(deps: LlmToolDeps): ToolDefinition[] {
     const amountMicro = (raw * parseUnits(tokUsd, 6)) / 10n ** BigInt(t.decimals);
     return roughPct(feeMicro, amountMicro);
   }
-}
-
-/** Same first 4 and last 4 hex characters, but a different address (as chain/safety.ts looksLike, which is not exported). */
-function looksLike(contact: string, address: string): boolean {
-  const a = contact.toLowerCase();
-  const b = address.toLowerCase();
-  return a !== b && a.slice(2, 6) === b.slice(2, 6) && a.slice(-4) === b.slice(-4);
 }

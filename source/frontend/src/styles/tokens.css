@@ -1,0 +1,215 @@
+/* PAWS design tokens, taken from the Figma wireframes (cream surfaces, indigo primary). */
+:root {
+  --paws-bg: #fbf6ef;
+  --paws-surface: #fffdf9;
+  --paws-surface-strong: #f5e9db;
+  --paws-border: #e6d8c6;
+  --paws-text: #1f1d1a;
+  --paws-muted: #6f6a62;
+  --paws-primary: #4a3f8c;
+  --paws-primary-text: #ffffff;
+  --paws-danger: #c0392b;
+  --paws-danger-bg: #f8e1dc;
+  --paws-warning: #d9912b;
+  --paws-success: #2f8a57;
+  --paws-success-bg: #e1f1e6;
+  --paws-radius: 8px;
+  --paws-font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --paws-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+}
+
+/* ---- Home screen tokens (Figma "Home" frame). Colours read from screenshots; close approximations. ---- */
+:root {
+  /* Surfaces */
+  --color-bg: #fff8f0;
+  --color-surface: #fffaf4;
+  --color-surface-raised: #fffdf9;
+  --color-panel-warm-from: #f7e6d4;
+  --color-panel-warm-to: #fbefe3;
+  --color-beige: #f9eee2;
+  /* Menu pages (all but Signings and Markets): page background and the boxes on it. */
+  --color-menu-bg: #f9eee2;
+  --color-menu-box: #f2e1cd; /* a step darker than the page so the boxes stand out (desktop light only) */
+  --color-tile: #f9eee2;
+  --color-tile-hover: #efdac5;
+  --color-border: #efe0cf;
+  --color-border-strong: #e5d2bd;
+
+  /* Text */
+  --color-text: #24221f;
+  --color-text-muted: #6f6860;
+  --color-text-subtle: #9a9188;
+  --color-heading: #2f3420;
+
+  /* Brand + accents */
+  --color-primary: #4a3f8d;
+  --color-primary-hover: #3d3378;
+  --color-on-primary: #ffffff;
+  --color-accent-teal: #2f7d72;
+  --color-accent-orange: #d0563a;
+  --color-positive: #2e8b45;
+  --color-negative: #d4413a;
+
+  /*
+   * Responsive scale. The Figma "Home" frame is 1728×1117 (MacBook Pro 16"), so 1u = 1 Figma px at
+   * that size. Everything on the main screen (type, spacing, radii, icons, fixed widths) is written
+   * in u, so the whole layout grows and shrinks with the window instead of staying a fixed size.
+   * Whichever of width/height is tighter wins, so the screen never overflows a short window.
+   */
+  --u: clamp(0.55px, min(100vw / 1728, 100vh / 1117), 1.6px);
+
+  /* Shape */
+  --radius-sm: calc(8 * var(--u));
+  --radius-md: calc(12 * var(--u));
+  --radius-lg: calc(16 * var(--u));
+  --radius-xl: calc(24 * var(--u));
+  /* Design rule: no pills; text-bearing "pills" are rounded rectangles. --radius-round is for circles, switches, bars. */
+  --radius-pill: var(--radius-sm);
+  --radius-round: 999px;
+
+  /* Spacing (4u grid) */
+  --space-1: calc(4 * var(--u));
+  --space-2: calc(8 * var(--u));
+  --space-3: calc(12 * var(--u));
+  --space-4: calc(16 * var(--u));
+  --space-5: calc(20 * var(--u));
+  --space-6: calc(24 * var(--u));
+  --space-8: calc(32 * var(--u));
+  --space-10: calc(40 * var(--u));
+
+  /* Type */
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* Fluid type scale: the Figma sizes at the 1728px frame, scaled with the window (small floor for legibility). */
+  --text-xs: max(10px, calc(14 * var(--u)));
+  --text-sm: max(11px, calc(16 * var(--u)));
+  --text-md: max(12px, calc(20 * var(--u)));
+  --text-lg: max(13px, calc(22 * var(--u)));
+  --text-xl: max(14px, calc(24 * var(--u)));
+  --text-2xl: max(15px, calc(26 * var(--u)));
+  --text-display: max(26px, calc(52 * var(--u)));
+  --text-hero: max(22px, calc(52 * var(--u)));
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(60, 40, 20, 0.06);
+  --shadow-md: 0 4px 16px rgba(60, 40, 20, 0.08);
+
+  --header-height: calc(84 * var(--u));
+  --transition-fast: 120ms ease-out;
+}
+
+/* Phone, light: the boxes keep the Figma phone colour. */
+:root[data-phone]:not([data-theme="dark"]):not([data-max-privacy="true"]) {
+  --color-menu-box: #f8eee1;
+}
+
+/* Dark mode tokens from Figma "Start · Dark" (1551:31401) & "Home · Dark" (1551:31451). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* App & onboarding tokens */
+  --paws-bg: #1c160f;
+  --paws-surface: #262017;
+  --paws-surface-strong: #31291e;
+  --paws-border: #4a3d2c;
+  --paws-text: #f0e2cc;
+  --paws-muted: #b39c7d;
+  --paws-primary: #d99a4e;
+  --paws-primary-text: #1c160f;
+  --paws-danger: #e8735f;
+  --paws-danger-bg: rgba(194, 65, 45, 0.18);
+  --paws-warning: #d99a4e;
+  --paws-success: #a3c46e;
+  --paws-success-bg: rgba(163, 196, 110, 0.16);
+
+  /* Home screen & layout tokens */
+  --color-bg: #1c160f;
+  --color-surface: #262017;
+  --color-surface-raised: #262017;
+  --color-surface-inset: #1c160f;
+  --color-tabs-bg: #31291e;
+  --color-panel-warm-from: #2e251a;
+  --color-panel-warm-to: #2e251a;
+  --color-beige: #31291e;
+  --color-menu-bg: #2a231a;
+  --color-menu-box: #31291e;
+  --color-tile: #31291e;
+  --color-tile-hover: #3b3124;
+  --color-border: #4a3d2c;
+  --color-border-strong: #5c4c37;
+
+  /* Text */
+  --color-text: #f0e2cc;
+  --color-text-muted: #b39c7d;
+  --color-text-subtle: #635b4c;
+  --color-heading: #f0e2cc;
+  --color-icon: #f0e2cc;
+  --color-token-disc: #31291e;
+
+  /* Brand + accents */
+  --color-primary: #d99a4e;
+  --color-primary-hover: #e3a75d;
+  --color-on-primary: #1c160f;
+  --color-accent-teal: #72b8ac;
+  --color-accent-orange: #e8735f;
+  --color-positive: #a3c46e;
+  --color-negative: #e8735f;
+  --color-danger: #c2412d;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.38);
+}
+
+/* Max privacy mode: deep midnight navy surfaces matching incognito Mittens. */
+:root[data-max-privacy="true"] {
+  color-scheme: dark;
+  --paws-bg: #10172e;
+  --paws-surface: #16203d;
+  --paws-surface-strong: #1e2b52;
+  --paws-border: #2f3f70;
+  --paws-text: #eef2ff;
+  --paws-muted: #9ba8cf;
+  --paws-primary: #6f96ff;
+  --paws-primary-text: #0d1326;
+  --paws-danger: #f07b6b;
+  --paws-danger-bg: rgba(240, 123, 107, 0.16);
+  --paws-warning: #eab354;
+  --paws-success: #82cfa0;
+  --paws-success-bg: rgba(130, 207, 160, 0.16);
+  --color-bg: #10172e;
+  --color-surface: #16203d;
+  --color-surface-raised: #1e2b52;
+  --color-surface-inset: #0c1224;
+  --color-tabs-bg: #1e2b52;
+  --color-token-disc: #1e2b52;
+  --color-panel-warm-from: #1b274a;
+  --color-panel-warm-to: #10172e;
+  --color-beige: #1e2b52;
+  --color-menu-bg: #16203d;
+  --color-menu-box: #1e2b52;
+  --color-tile: #1e2b52;
+  --color-tile-hover: #273766;
+  --color-border: #2f3f70;
+  --color-border-strong: #415591;
+  --color-text: #eef2ff;
+  --color-text-muted: #9ba8cf;
+  --color-text-subtle: #7180ad;
+  --color-heading: #eef2ff;
+  --color-icon: #eef2ff;
+  --color-primary: #6f96ff;
+  --color-primary-hover: #87a8ff;
+  --color-on-primary: #0d1326;
+  --color-accent-orange: #eab354;
+  --color-accent-teal: #6ec4c7;
+  --shadow-sm: 0 1px 2px rgba(4, 8, 20, 0.42);
+  --shadow-md: 0 4px 16px rgba(4, 8, 20, 0.55);
+}
+
+/* Narrow windows stack the main screen into one scrolling column: scale by width only. */
+@media (max-width: 960px) {
+  :root {
+    --u: clamp(0.6px, 100vw / 1100, 1px);
+  }
+}

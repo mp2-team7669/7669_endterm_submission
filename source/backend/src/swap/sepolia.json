@@ -1,0 +1,198 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "tokens": [
+    {
+      "symbol": "ETH",
+      "name": "Ether",
+      "address": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 3000.0
+    },
+    {
+      "symbol": "WETH",
+      "name": "Wrapped Ether",
+      "address": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 3000.0
+    },
+    {
+      "symbol": "USDC",
+      "name": "USD Coin (Circle)",
+      "address": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "decimals": 6,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    },
+    {
+      "symbol": "DAI",
+      "name": "Dai Stablecoin",
+      "address": "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    },
+    {
+      "symbol": "USDT",
+      "name": "Tether USD",
+      "address": "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0",
+      "decimals": 6,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    },
+    {
+      "symbol": "LINK",
+      "name": "ChainLink Token",
+      "address": "0x779877A7B0D9E8603169DdbD7836e478b4624789",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 15.0
+    },
+    {
+      "symbol": "UNI",
+      "name": "Uniswap",
+      "address": "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 8.0
+    },
+    {
+      "symbol": "AAVE",
+      "name": "Aave Token",
+      "address": "0x88541670E55cC00bEEFD87eB59EDd1b7C511AC9a",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 150.0
+    },
+    {
+      "symbol": "WBTC",
+      "name": "Wrapped BTC",
+      "address": "0x29f2D40B0605204364af54EC677bD022dA425d03",
+      "decimals": 8,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 65000.0
+    },
+    {
+      "symbol": "EURC",
+      "name": "EURC",
+      "address": "0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4",
+      "decimals": 6,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.08
+    },
+    {
+      "symbol": "PYUSD",
+      "name": "PayPal USD",
+      "address": "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9",
+      "decimals": 6,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    },
+    {
+      "symbol": "GHO",
+      "name": "Gho Token",
+      "address": "0xc4bF5CbDaBE595361438F8c6a187bDc330539c60",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    },
+    {
+      "symbol": "USDE",
+      "name": "USDe",
+      "address": "0xf805ce4F96e0EdD6f0b6cd4be22B34b92373d696",
+      "decimals": 18,
+      "chainId": 11155111,
+      "verified": true,
+      "rate_usd": 1.0
+    }
+  ],
+  "dex_routers": {
+    "uniswap_v3_router": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+    "uniswap_v3_quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3",
+    "uniswap_v2_router": "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3",
+    "community_v2_router": "0xC532a74256D3Db42D0Bf7a0400fEFDbad7694008",
+    "sushiswap_v2_router": "0xeaBcE3E74EF41FB40024a21Cc2ee2F5dDc615791",
+    "pancakeswap_v3_router": "0x1b81D678ffb9C0263b24A97847620C99d213eB14",
+    "pancakeswap_v3_quoter": "0xbC203d7f83677c7ed3F7acEc959963E7F4ECC5C2"
+  },
+  "dex_venues": [
+    {
+      "id": "uniswap_v3",
+      "name": "Uniswap V3",
+      "protocol": "UNISWAP_V3",
+      "router": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+      "quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3",
+      "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "fee_tiers": [
+        100,
+        500,
+        3000,
+        10000
+      ],
+      "hop_fee_tiers": [
+        500,
+        3000,
+        10000
+      ],
+      "note": "Official Uniswap SwapRouter02 + QuoterV2 (factory 0x0227628f3F023bb0B980b67D528571c95c6DaC1c)"
+    },
+    {
+      "id": "uniswap_v2",
+      "name": "Uniswap V2",
+      "protocol": "UNISWAP_V2",
+      "router": "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3",
+      "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "note": "Official Uniswap V2 Router02 (factory 0xF62c03E08ada871A0bEb309762E260a7a6a880E6)"
+    },
+    {
+      "id": "community_v2",
+      "name": "Community V2 Fork",
+      "protocol": "UNISWAP_V2",
+      "router": "0xC532a74256D3Db42D0Bf7a0400fEFDbad7694008",
+      "weth": "0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9",
+      "note": "Widely used community V2 deployment (factory 0x7E0987E5b3a30e3f2828572Bb659A548460a3003); its router WETH() differs from canonical Sepolia WETH"
+    },
+    {
+      "id": "sushiswap_v2",
+      "name": "SushiSwap V2",
+      "protocol": "UNISWAP_V2",
+      "router": "0xeaBcE3E74EF41FB40024a21Cc2ee2F5dDc615791",
+      "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "note": "SushiSwap V2 Router02 on Sepolia"
+    },
+    {
+      "id": "pancakeswap_v3",
+      "name": "PancakeSwap V3",
+      "protocol": "UNISWAP_V3",
+      "router": "0x1b81D678ffb9C0263b24A97847620C99d213eB14",
+      "quoter": "0xbC203d7f83677c7ed3F7acEc959963E7F4ECC5C2",
+      "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "fee_tiers": [
+        100,
+        500,
+        2500,
+        10000
+      ],
+      "hop_fee_tiers": [
+        500,
+        2500,
+        10000
+      ],
+      "note": "PancakeSwap V3 SwapRouter + QuoterV2 on Sepolia"
+    }
+  ]
+}

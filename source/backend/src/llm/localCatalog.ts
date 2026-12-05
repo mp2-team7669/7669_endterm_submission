@@ -17,10 +17,9 @@ export interface LocalModelSpec {
   gpu: string;
   bestFor: string;
   fit: string;
-  recommended?: boolean;
 }
 
-export interface LocalModelInfo extends LocalModelSpec {
+export interface LocalModelInfo extends Omit<LocalModelSpec, "uri" | "sha256"> {
   downloaded: boolean;
   filePath: string;
 }
@@ -64,7 +63,6 @@ export const LOCAL_MODELS: readonly LocalModelSpec[] = [
     gpu: "Optional, 4 GB",
     bestFor: "Balanced performance for complex questions.",
     fit: "Runs well on your computer.",
-    recommended: true,
   },
   {
     id: "qwen3-8b",
@@ -81,7 +79,7 @@ export const LOCAL_MODELS: readonly LocalModelSpec[] = [
   },
   {
     id: "mistral-nemo-12b",
-    name: "Mistral Nemo 12B",
+    name: "Mistral NeMo 12B (GGUF)",
     sizeGb: 7.5,
     uri: "https://huggingface.co/bartowski/Mistral-Nemo-Instruct-2407-GGUF/resolve/a2dd64a0a76ea1bdb2bb6ab6fa5496b003c7c908/Mistral-Nemo-Instruct-2407-Q4_K_M.gguf",
     filename: "Mistral-Nemo-Instruct-2407-Q4_K_M.gguf",

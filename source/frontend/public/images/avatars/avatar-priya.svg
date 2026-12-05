@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- Drawn placeholder avatar (UI-only build): a woman with black hair in a bun. -->
+  <rect width="96" height="96" fill="#f7e0d6"/>
+  <circle cx="48" cy="17" r="9" fill="#1f1714"/>
+  <path d="M14 96c2-17 15-27 34-27s32 10 34 27z" fill="#d0563a"/>
+  <path d="M41 60h14v11c0 4-3 6-7 6s-7-2-7-6z" fill="#b97b55"/>
+  <ellipse cx="48" cy="45" rx="16" ry="19" fill="#c88a62"/>
+  <path d="M31 44c-1-13 7-21 17-21s18 8 17 21c-3-8-9-12-17-12s-14 4-17 12z" fill="#1f1714"/>
+  <ellipse cx="41" cy="46" rx="2" ry="2.4" fill="#1f1714"/>
+  <ellipse cx="55" cy="46" rx="2" ry="2.4" fill="#1f1714"/>
+  <circle cx="48" cy="37" r="1.6" fill="#b5533e"/>
+  <path d="M43 55c3 3 7 3 10 0" stroke="#7a2e22" stroke-width="2" stroke-linecap="round" fill="none"/>
+</svg>

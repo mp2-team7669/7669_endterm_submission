@@ -18,7 +18,7 @@ import { getToken } from "../../swap/aggregator";
 import type { Leaf } from "../../schemas/intent";
 import type { ActionProposal, Schedule } from "../orchestrator/decider";
 import type { EntityVault } from "./entities";
-import type { PrecheckReport } from "./prechecks";
+import type { PrecheckReport } from "./prechecks/types";
 
 /** Slippage for swaps from chat: the same as the app's Swap screen (SwapFlow REAL_SLIPPAGE_BPS). */
 export const CHAT_SLIPPAGE_BPS = 50;

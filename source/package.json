@@ -1,0 +1,39 @@
+{
+  "name": "paws",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=24.5"
+  },
+  "scripts": {
+    "dev": "node scripts/bundle-docreader.mjs --dev && pnpm --filter frontend tauri dev",
+    "build": "pnpm --filter frontend tauri build",
+    "bundle": "node scripts/bundle-docreader.mjs",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "sync-assets": "node scripts/sync-assets.mjs",
+    "pack-kaggle": "node scripts/pack-kaggle.mjs",
+    "unpack-runtime": "node scripts/unpack-runtime.mjs",
+    "preinstall": "npx --yes only-allow pnpm",
+    "bootstrap": "node scripts/bootstrap.mjs",
+    "doctor": "node scripts/doctor.mjs --strict",
+    "postinstall": "node scripts/doctor.mjs",
+    "paws": "tsx backend/cli/paws.ts",
+    "transport": "tsx backend/cli/transport.ts",
+    "harness": "tsx backend/cli/harness.ts",
+    "trial": "tsx trial/server.ts",
+    "trial:cli": "tsx trial/cli.ts",
+    "bootstrap:app": "node scripts/bootstrap.mjs --app-only"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "0.28.2",
+    "eslint": "^10.15.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "typescript-eslint": "^8.73.0"
+  }
+}

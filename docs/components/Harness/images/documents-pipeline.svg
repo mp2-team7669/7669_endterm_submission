@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 710" width="1280" height="710" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <!-- Slightly wobbly lines, for the hand-drawn look. -->
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.6" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <marker id="head" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#1e1e1e" stroke-width="1.8" stroke-linecap="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="710" fill="#ffffff"/>
+
+  <!-- Shapes -->
+  <g filter="url(#rough)" stroke="#1e1e1e" stroke-width="1.6">
+    <!-- How it gets in -->
+    <rect x="40" y="40" width="300" height="340" rx="22" fill="#e7f5ff"/>
+    <rect x="60" y="84" width="260" height="60" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="186" width="260" height="60" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="288" width="260" height="60" rx="12" fill="#e7f5ff"/>
+
+    <!-- Reading and checking -->
+    <rect x="380" y="40" width="560" height="340" rx="22" fill="#99e9f2"/>
+    <rect x="400" y="84" width="240" height="60" rx="12" fill="#e3fafc"/>
+    <rect x="680" y="84" width="240" height="60" rx="12" fill="#e3fafc"/>
+    <rect x="680" y="186" width="240" height="60" rx="12" fill="#e3fafc"/>
+    <rect x="400" y="186" width="240" height="60" rx="12" fill="#e3fafc"/>
+    <rect x="400" y="288" width="240" height="60" rx="12" fill="#e3fafc"/>
+    <rect x="680" y="288" width="240" height="60" rx="12" fill="#ffe3e3"/>
+
+    <!-- Read, never paid -->
+    <rect x="980" y="40" width="270" height="340" rx="22" fill="#fff4e6"/>
+    <rect x="1000" y="84" width="230" height="60" rx="12" fill="#fff4e6"/>
+    <rect x="1000" y="186" width="230" height="60" rx="12" fill="#fff4e6"/>
+    <rect x="1000" y="288" width="230" height="60" rx="12" fill="#fff4e6"/>
+
+    <!-- What the model sees -->
+    <rect x="40" y="460" width="300" height="230" rx="22" fill="#f1f3f5"/>
+    <rect x="60" y="504" width="260" height="60" rx="12" fill="#f8f9fa"/>
+    <rect x="60" y="606" width="260" height="60" rx="12" fill="#f8f9fa"/>
+
+    <!-- Paying an invoice -->
+    <rect x="380" y="460" width="560" height="230" rx="22" fill="#d3f9d8"/>
+    <rect x="400" y="504" width="240" height="60" rx="12" fill="#ebfbee"/>
+    <rect x="680" y="504" width="240" height="60" rx="12" fill="#ebfbee"/>
+    <rect x="680" y="606" width="240" height="60" rx="12" fill="#ebfbee"/>
+    <rect x="400" y="606" width="240" height="60" rx="12" fill="#ebfbee"/>
+
+    <!-- What it pays -->
+    <rect x="980" y="460" width="270" height="230" rx="22" fill="#fff9db"/>
+    <rect x="1000" y="504" width="230" height="60" rx="12" fill="#fff9db"/>
+    <rect x="1000" y="606" width="230" height="60" rx="12" fill="#fff9db"/>
+
+    <!-- Arrows -->
+    <g fill="none" stroke-width="1.8">
+      <path d="M190,146 L190,184" marker-end="url(#head)"/>
+      <path d="M190,248 L190,286" marker-end="url(#head)"/>
+      <path d="M322,318 L360,318 L360,114 L398,114" marker-end="url(#head)"/>
+      <path d="M642,114 L678,114" marker-end="url(#head)"/>
+      <path d="M800,146 L800,184" marker-end="url(#head)"/>
+      <path d="M678,216 L642,216" marker-end="url(#head)"/>
+      <path d="M520,248 L520,286" marker-end="url(#head)"/>
+      <path d="M642,232 L660,232 L660,318 L678,318" marker-end="url(#head)"/>
+      <path d="M942,214 L978,214" marker-end="url(#head)"/>
+      <path d="M520,350 L520,420 L280,420 L280,502" marker-end="url(#head)"/>
+      <path d="M322,534 L398,534" marker-end="url(#head)"/>
+      <path d="M642,534 L678,534" marker-end="url(#head)"/>
+      <path d="M800,566 L800,604" marker-end="url(#head)"/>
+      <path d="M678,636 L642,636" marker-end="url(#head)"/>
+    </g>
+  </g>
+
+  <!-- Text -->
+  <g fill="#1e1e1e">
+    <g font-size="15">
+      <text x="54" y="66">How a document gets in</text>
+      <text x="394" y="66">Reading and checking</text>
+      <text x="994" y="66">Read, never paid</text>
+      <text x="54" y="486">What the model sees</text>
+      <text x="394" y="486">Paying an invoice</text>
+      <text x="994" y="486">What it pays</text>
+    </g>
+
+    <g font-size="13" text-anchor="middle">
+      <!-- How it gets in -->
+      <text x="190" y="109">Attach button, or drag and drop<tspan x="190" dy="17">one PDF at a time</tspan></text>
+      <text x="190" y="211">Rust opens the file picker<tspan x="190" dy="17">and reads the file itself</tspan></text>
+      <text x="190" y="313">A real PDF, up to 5 MB<tspan x="190" dy="17">nothing can skip the pipeline</tspan></text>
+
+      <!-- Reading and checking -->
+      <text x="520" y="109">paws-docreader<tspan x="520" dy="17">OS sandbox, no network</tspan></text>
+      <text x="800" y="109">Reads visible text, OCR on scans,<tspan x="800" dy="17">skips hidden text, checks the QR</tspan></text>
+      <text x="800" y="211">Fixed fields only: payee, amount,<tspan x="800" dy="17">currency, network, due date, items</tspan></text>
+      <text x="520" y="211">Attack scan on every line<tspan x="520" dy="17">injections, recovery phrases</tspan></text>
+      <text x="520" y="313">Rust keeps the result under a<tspan x="520" dy="17">one-time handle: this chat, 10 min</tspan></text>
+      <text x="800" y="313">One hit, or a scan that can't run:<tspan x="800" dy="17">the whole document is refused</tspan></text>
+
+      <!-- Read, never paid -->
+      <text x="1115" y="109">No payee, amount or invoice cue:<tspan x="1115" dy="17">not an invoice, rejected</tspan></text>
+      <text x="1115" y="211">Another network or currency:<tspan x="1115" dy="17">shown, never paid</tspan></text>
+      <text x="1115" y="313">A token other than ETH:<tspan x="1115" dy="17">points to the Send screen</tspan></text>
+
+      <!-- What the model sees -->
+      <text x="190" y="529">Only refs reach the planner<tspan x="190" dy="17">&lt;ADDR_1&gt;, &lt;AMT_1&gt;</tspan></text>
+      <text x="190" y="631">No document text, payee name<tspan x="190" dy="17">or line item reaches a model</tspan></text>
+
+      <!-- Paying an invoice -->
+      <text x="520" y="529">Code checks the plan: the invoice's<tspan x="520" dy="17">payee, its amount or a part of it</tspan></text>
+      <text x="800" y="529">Saved name, other address: blocked<tspan x="800" dy="17">Paid or pending: asks first</tspan></text>
+      <text x="800" y="631">Rust checks the payee again<tspan x="800" dy="17">when preparing and signing</tspan></text>
+      <text x="520" y="640">Tracked until it is paid</text>
+
+      <!-- What it pays -->
+      <text x="1115" y="539">Sepolia only</text>
+      <text x="1115" y="631">ETH, or USD converted<tspan x="1115" dy="17">at the live ETH price</tspan></text>
+    </g>
+
+    <!-- Arrow labels -->
+    <g font-size="11">
+      <text x="366" y="230">file</text>
+      <text x="528" y="272">clean</text>
+      <text x="663" y="268">hit</text>
+      <text x="944" y="204">out of</text>
+      <text x="944" y="234">scope</text>
+      <text x="300" y="412">the agent takes it by handle</text>
+      <text x="346" y="524">refs</text>
+    </g>
+  </g>
+</svg>

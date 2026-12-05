@@ -1,0 +1,5 @@
+{
+  "extends": "../target/paws/backend/tsconfig.json",
+  "compilerOptions": { "noEmit": true, "rootDir": "..", "types": ["node"], "typeRoots": ["../target/paws/node_modules/@types", "../target/paws/backend/node_modules/@types"] },
+  "include": ["*.ts"]
+}

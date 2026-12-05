@@ -1,0 +1,574 @@
+/* Figma "Accounts & Wallets": the warm left column with wallets, account cards and accent links. */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-6);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  /* Same size as every other menu heading (Connected Apps). */
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wallet {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.walletHead {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--space-3);
+}
+
+.walletName {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+/* Text links: Add account (right), Add wallet (left), in black. */
+.accent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  color: var(--color-text);
+}
+
+/* "+ Add account" sits on the right under its wallet's accounts. */
+.addAccount {
+  align-self: flex-end;
+}
+
+/* The pencil beside the wallet name (no label). */
+.iconButton.renameIcon {
+  color: var(--color-text-muted);
+}
+
+.iconButton.renameIcon:hover {
+  color: var(--color-text);
+}
+
+.copied {
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+}
+
+.accent:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.accent:disabled {
+  color: var(--color-text-subtle);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.accounts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: calc(72 * var(--u));
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.account:hover:not(.selected) {
+  background: var(--color-tile-hover);
+}
+
+.selected {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.badge {
+  display: grid;
+  place-items: center;
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+}
+
+.selected .badge {
+  background: var(--color-on-primary);
+}
+
+.accountText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.accountName {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.addressLine {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+}
+
+.address {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0.02em;
+}
+
+.balance {
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+}
+
+.iconButton:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.selected .iconButton {
+  color: var(--color-on-primary);
+}
+
+.selected .iconButton:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.more {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + calc(4 * var(--u)));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: calc(190 * var(--u));
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+.menu .danger {
+  color: var(--color-danger);
+}
+
+.menu button:hover {
+  background: var(--color-menu-box);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-8);
+}
+
+/* A wallet whose accounts aren't known yet: one row that asks for its PIN. */
+.openRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  align-self: stretch;
+  min-height: calc(64 * var(--u));
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.openRow:hover {
+  background: var(--color-menu-box);
+}
+
+.openText {
+  flex: 1;
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.menu button:disabled {
+  color: var(--color-text-subtle);
+  cursor: not-allowed;
+}
+
+.menu button:disabled:hover {
+  background: transparent;
+}
+
+/* ---- Phone: 56 px nav bar, each wallet a group that folds away, compact 2-line account rows, 44 px targets. ---- */
+:global(:root[data-phone]) .column {
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(:root[data-phone]) .top {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .title {
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  letter-spacing: 0;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .scroll {
+  gap: 12px;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .wallet {
+  display: block;
+  padding: 0 12px 12px;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .wallet:not([open]) {
+  padding-bottom: 0;
+}
+
+:global(:root[data-phone]) .walletHead {
+  min-height: 56px;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+:global(:root[data-phone]) .walletHead::-webkit-details-marker {
+  display: none;
+}
+
+:global(:root[data-phone]) .walletName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 600 18px/24px var(--paws-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .count {
+  flex: none;
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .fold {
+  flex: none;
+  width: 20px !important;
+  height: 20px !important;
+  color: var(--paws-primary);
+  transition: transform 0.15s;
+}
+
+:global(:root[data-phone]) .wallet[open] .fold {
+  transform: rotate(180deg);
+}
+
+:global(:root[data-phone]) .accounts {
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+:global(:root[data-phone]) .account {
+  gap: 10px;
+  min-height: 64px;
+  padding: 8px 4px 8px 12px;
+  border-radius: 10px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .account:hover:not(.selected) {
+  background: var(--paws-bg);
+}
+
+:global(:root[data-phone]) .selected {
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+:global(:root[data-phone]) .badge {
+  width: 28px;
+  height: 28px;
+  font: 600 14px/1 var(--paws-font);
+}
+
+:global(:root[data-phone]) .selected .badge {
+  background: var(--paws-primary-text);
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .accountText {
+  gap: 0;
+}
+
+:global(:root[data-phone]) .accountName {
+  overflow: hidden;
+  font: 600 16px/22px var(--paws-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .addressLine {
+  gap: 0;
+  padding-left: 0;
+}
+
+:global(:root[data-phone]) .address {
+  font: 400 14px/20px var(--paws-mono);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .balance {
+  font: 600 15px/20px var(--paws-mono);
+}
+
+/* 44 px targets that don't make the row taller. */
+:global(:root[data-phone]) .iconButton {
+  width: 44px;
+  height: 44px;
+}
+
+:global(:root[data-phone]) .addressLine .iconButton {
+  width: 36px;
+  margin: -12px 0;
+}
+
+:global(:root[data-phone]) .iconButton svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+:global(:root[data-phone]) .more .iconButton svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+:global(:root[data-phone]) .menu {
+  min-width: 200px;
+  border-color: var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-surface);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .menu button {
+  min-height: 44px;
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .accent {
+  min-height: 44px;
+  font: 500 16px/20px var(--paws-font);
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .wallet > .accent {
+  margin: 4px 20px 0 0;
+}
+
+:global(:root[data-phone]) .accent:disabled {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .accent svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+:global(:root[data-phone]) .note {
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .openRow {
+  min-height: 56px;
+  border-color: var(--paws-border);
+  border-radius: 10px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .openText {
+  font: 500 16px/20px var(--paws-font);
+}
+
+/* Add wallet (primary) and Connect hardware wallet as full-width 52 px buttons. */
+:global(:root[data-phone]) .footer {
+  display: grid;
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .footer .accent {
+  justify-content: center;
+  height: 52px;
+  border: 1px solid var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-bg);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .footer .accent:first-child {
+  border-color: var(--paws-primary);
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+:global(:root[data-phone]) .footer .accent:hover {
+  text-decoration: none;
+}
+
+/* Phone: a wallet's own actions, one labelled row under its accounts. */
+:global(:root[data-phone]) .walletActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--paws-border);
+}
+
+:global(:root[data-phone]) .walletAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface);
+  color: var(--paws-text);
+  font: 600 15px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .walletRemove {
+  color: var(--paws-danger);
+}

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 680" width="1280" height="680" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <!-- Slightly wobbly lines, for the hand-drawn look. -->
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.6" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <marker id="head" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#1e1e1e" stroke-width="1.8" stroke-linecap="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="680" fill="#ffffff"/>
+
+  <!-- Shapes -->
+  <g filter="url(#rough)" stroke="#1e1e1e" stroke-width="1.6">
+    <!-- Main Thread -->
+    <rect x="40" y="40" width="360" height="420" rx="22" fill="#e7f5ff"/>
+    <rect x="60" y="88" width="320" height="56" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="164" width="320" height="56" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="240" width="320" height="56" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="316" width="320" height="56" rx="12" fill="#e7f5ff"/>
+    <rect x="60" y="392" width="320" height="50" rx="12" fill="#e7f5ff"/>
+
+    <!-- Agent Thread -->
+    <rect x="460" y="40" width="420" height="420" rx="22" fill="#99e9f2"/>
+    <rect x="480" y="80" width="185" height="74" rx="14" fill="#e3fafc"/>
+    <rect x="680" y="80" width="185" height="74" rx="14" fill="#e3fafc"/>
+    <rect x="480" y="170" width="185" height="84" rx="14" fill="#e3fafc"/>
+    <rect x="680" y="170" width="185" height="84" rx="14" fill="#e3fafc"/>
+    <rect x="480" y="270" width="185" height="84" rx="14" fill="#e3fafc"/>
+    <rect x="680" y="270" width="185" height="84" rx="14" fill="#ffe3e3"/>
+    <rect x="480" y="370" width="385" height="70" rx="14" fill="#e3fafc"/>
+
+    <!-- Preference Worker -->
+    <rect x="940" y="40" width="300" height="160" rx="22" fill="#fff4e6"/>
+    <rect x="960" y="84" width="260" height="90" rx="12" fill="#fff4e6"/>
+
+    <!-- Bottom row -->
+    <rect x="60" y="560" width="320" height="76" rx="12" fill="#d3f9d8"/>
+    <rect x="460" y="560" width="420" height="76" rx="12" fill="#f8f9fa"/>
+    <rect x="940" y="560" width="300" height="76" rx="12" fill="#fff4e6"/>
+
+    <!-- Arrows -->
+    <g fill="none" stroke-width="1.8">
+      <path d="M402,250 L458,250" marker-start="url(#head)" marker-end="url(#head)"/>
+      <path d="M882,122 L938,122" marker-end="url(#head)"/>
+      <path d="M220,462 L220,558" marker-start="url(#head)" marker-end="url(#head)"/>
+      <path d="M382,598 L458,598" marker-start="url(#head)" marker-end="url(#head)"/>
+      <path d="M882,598 L938,598" marker-end="url(#head)"/>
+    </g>
+  </g>
+
+  <!-- Text -->
+  <g fill="#1e1e1e">
+    <g font-size="15">
+      <text x="54" y="66">Webview Main Thread</text>
+      <text x="474" y="66">Agent Thread: Web Worker</text>
+      <text x="954" y="66">Preference Worker</text>
+    </g>
+
+    <g font-size="13" text-anchor="middle">
+      <!-- Main Thread -->
+      <text x="220" y="112">React UI<tspan x="220" dy="17">chat, settings, review cards</tspan></text>
+      <text x="220" y="188">Starts the Agent and Preference<tspan x="220" dy="17">workers when the app boots</tspan></text>
+      <text x="220" y="264">Warms Tor to the zkAPI node,<tspan x="220" dy="17">checks NEAR AI's attestation</tspan></text>
+      <text x="220" y="340">Cancels the running turn on<tspan x="220" dy="17">Stop or a new message</tspan></text>
+      <text x="220" y="422">The only thread that calls Rust</text>
+
+      <!-- Agent Thread -->
+      <text x="572" y="110">App wrapper, then<tspan x="572" dy="17">3 common steps</tspan></text>
+      <text x="772" y="110">Check models<tspan x="772" dy="17">tagger, intent classifiers</tspan></text>
+      <text x="572" y="198">Path A: new requests<tspan x="572" dy="17">mask, plan once,</tspan><tspan x="572" dy="17">code checks every step</tspan></text>
+      <text x="772" y="198">Path B: replies<tspan x="772" dy="17">"yes", "cancel",</tspan><tspan x="772" dy="17">a missing amount</tspan></text>
+      <text x="572" y="298">In memory only<tspan x="572" dy="17">session memory, ref vault,</tspan><tspan x="572" dy="17">canary, pending cards</tspan></text>
+      <text x="772" y="298">Never<tspan x="772" dy="17">signs or sends, holds a key,</tspan><tspan x="772" dy="17">sees the PIN</tspan></text>
+      <text x="672" y="398">Not trusted: Rust re-checks every draft,<tspan x="672" dy="17">it can at most propose a bad payment</tspan></text>
+
+      <!-- Preference Worker -->
+      <text x="1090" y="122">Picks up the user's preferences<tspan x="1090" dy="17">from their messages</tspan></text>
+
+      <!-- Bottom row -->
+      <text x="220" y="584">Rust core<tspan x="220" dy="17">accounts, contacts, txs, schedules,</tspan><tspan x="220" dy="17">limits; re-checks before saving</tspan></text>
+      <text x="670" y="584">Node sidecar<tspan x="670" dy="17">Prompt Guard, alignment judge, balances,</tspan><tspan x="670" dy="17">prices, web search, build + simulate, LLM call</tspan></text>
+      <text x="1090" y="584">Tor, zkAPI node, NEAR AI<tspan x="1090" dy="17">only masked text</tspan><tspan x="1090" dy="17">leaves the device</tspan></text>
+    </g>
+
+    <!-- Arrow labels -->
+    <g font-size="11">
+      <text x="406" y="238">Comlink</text>
+      <text x="406" y="270">read-only</text>
+      <text x="886" y="110">direct</text>
+      <text x="886" y="140">port</text>
+      <text x="228" y="514">invoke()</text>
+      <text x="390" y="586">stdin /</text>
+      <text x="390" y="616">stdout</text>
+      <text x="896" y="586">Tor</text>
+    </g>
+  </g>
+</svg>

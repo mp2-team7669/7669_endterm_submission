@@ -1,0 +1,510 @@
+diff --git a/crypto/client/src/h2-vectors.json b/crypto/client/src/h2-vectors.json
+index d488751..a07a46f 100644
+--- a/crypto/client/src/h2-vectors.json
++++ b/crypto/client/src/h2-vectors.json
+@@ -63,5 +63,12 @@
+     "block": "8387010d6170692e76656e6963652e616904182f6170692f76312f636861742f636f6d706c6574696f6e730f10106170706c69636174696f6e2f6a736f6ebe",
+     "host": "api.venice.ai",
+     "path": "/api/v1/chat/completions"
++  },
++  "request_block_e2ee": {
++    "block": "83870111636c6f75642d6170692e6e6561722e616904142f76312f636861742f636f6d706c6574696f6e730f10106170706c69636174696f6e2f6a736f6ebe100e782d7369676e696e672d616c676f07656432353531391014782d656e6372797074696f6e2d76657273696f6e01321014782d656e63727970742d616c6c2d6669656c64730474727565100f782d6d6f64656c2d7075622d6b657940306435613866316333653762323934366131633066396538643762366135633465336632613162306339643865376636613562346333643265316630613962381010782d636c69656e742d7075622d6b65794066303064666565646265656663616665303132333435363738396162636465663031323334353637383961626364656666656463626139383736353433323130100d782d6e6f2d616c696173696e670474727565",
++    "client_pub": "f00dfeedbeefcafe0123456789abcdef0123456789abcdeffedcba9876543210",
++    "host": "cloud-api.near.ai",
++    "model_pub": "0d5a8f1c3e7b2946a1c0f9e8d7b6a5c4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8",
++    "path": "/v1/chat/completions"
+   }
+ }
+diff --git a/crypto/relay/src/h2.rs b/crypto/relay/src/h2.rs
+index 1dd905b..e30c518 100644
+--- a/crypto/relay/src/h2.rs
++++ b/crypto/relay/src/h2.rs
+@@ -192,8 +192,10 @@ pub fn head(host: &str, probe_path: &str, key_len: usize) -> Result<(Vec<u8>, Ve
+ }
+ 
+ /// The header block of every request (A.5): public, built from the offer.
+-/// `authorization` is the single byte 0xbe (dynamic index 62).
+-pub fn request_block(host: &str, path: &str) -> Vec<u8> {
++/// `authorization` is the single byte 0xbe (dynamic index 62). `extra` (an
++/// e2ee offer): literal header fields never indexed, new names, no Huffman
++/// (0x10), after the fixed block.
++pub fn request_block(host: &str, path: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+     let mut b = vec![0x83, 0x87, 0x01];
+     hstr(&mut b, host.as_bytes());
+     b.push(0x04);
+@@ -201,9 +203,27 @@ pub fn request_block(host: &str, path: &str) -> Vec<u8> {
+     b.extend_from_slice(&[0x0f, 0x10]);
+     hstr(&mut b, b"application/json");
+     b.push(0xbe);
++    for (name, value) in extra {
++        b.push(0x10);
++        hstr(&mut b, name.as_bytes());
++        hstr(&mut b, value.as_bytes());
++    }
+     b
+ }
+ 
++/// NEAR AI E2EE v2's header fields, in this order. The values are fixed but
++/// the two public keys, which are the client's (from its `request`), never N's.
++pub fn e2ee_fields<'a>(model_pub: &'a str, client_pub: &'a str) -> [(&'a str, &'a str); 6] {
++    [
++        ("x-signing-algo", "ed25519"),
++        ("x-encryption-version", "2"),
++        ("x-encrypt-all-fields", "true"),
++        ("x-model-pub-key", model_pub),
++        ("x-client-pub-key", client_pub),
++        ("x-no-aliasing", "true"),
++    ]
++}
++
+ /// The stream of request `n` (1, 2, …): stream 1 is the probe.
+ pub fn request_stream(n: u32) -> u32 {
+     2 * n + 1
+@@ -596,7 +616,9 @@ mod tests {
+     /// module builds and decodes, for the reference client's self-check.
+     fn vectors() -> serde_json::Value {
+         let (template, offsets) = head("api.venice.ai", "/api/v1/models", 42).unwrap();
+-        let block = request_block("api.venice.ai", "/api/v1/chat/completions");
++        let block = request_block("api.venice.ai", "/api/v1/chat/completions", &[]);
++        let (model_pub, client_pub) = (VEC_MODEL_PUB, VEC_CLIENT_PUB);
++        let e2ee = request_block("cloud-api.near.ai", "/v1/chat/completions", &e2ee_fields(model_pub, client_pub));
+         let s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+         let mut blocks = Vec::new();
+         let huff = |text: &[u8]| {
+@@ -626,6 +648,7 @@ mod tests {
+         serde_json::json!({
+             "head": {"host": "api.venice.ai", "probe_path": "/api/v1/models", "key_len": 42, "template": hex::encode(&template), "first_offset": offsets[0]},
+             "request_block": {"host": "api.venice.ai", "path": "/api/v1/chat/completions", "block": hex::encode(&block)},
++            "request_block_e2ee": {"host": "cloud-api.near.ai", "path": "/v1/chat/completions", "model_pub": model_pub, "client_pub": client_pub, "block": hex::encode(&e2ee)},
+             "blocks": blocks,
+             "refused_blocks": refused,
+             "huffman_all_bytes": hex::encode(hpack::huffman_encode(&all)),
+@@ -648,9 +671,30 @@ mod tests {
+         std::fs::write(path, serde_json::to_string_pretty(&vectors()).unwrap() + "\n").unwrap();
+     }
+ 
++    const VEC_MODEL_PUB: &str = "0d5a8f1c3e7b2946a1c0f9e8d7b6a5c4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8";
++    const VEC_CLIENT_PUB: &str = "f00dfeedbeefcafe0123456789abcdef0123456789abcdeffedcba9876543210";
++
++    #[test]
++    fn e2ee_block_appends_six_literal_fields() {
++        let plain = request_block("cloud-api.near.ai", "/v1/chat/completions", &[]);
++        let b = request_block("cloud-api.near.ai", "/v1/chat/completions", &e2ee_fields(VEC_MODEL_PUB, VEC_CLIENT_PUB));
++        assert_eq!(&b[..plain.len()], &plain[..]);
++        // Each field: 0x10, len(name), name, len(value), value.
++        let tail = &b[plain.len()..];
++        assert_eq!(tail[..2], [0x10, 14]);
++        assert_eq!(&tail[2..16], b"x-signing-algo");
++        let s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
++        let got: Vec<(String, String)> = hpack::decode_block(tail).unwrap().iter().map(|(n, v)| (s(n), s(v))).collect();
++        let want: Vec<(String, String)> = e2ee_fields(VEC_MODEL_PUB, VEC_CLIENT_PUB).iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
++        assert_eq!(got, want);
++        // The model key comes before the client key.
++        assert_eq!(got[3], ("x-model-pub-key".into(), VEC_MODEL_PUB.into()));
++        assert_eq!(got[4], ("x-client-pub-key".into(), VEC_CLIENT_PUB.into()));
++    }
++
+     #[test]
+     fn request_block_layout() {
+-        let b = request_block("api.venice.ai", "/api/v1/chat/completions");
++        let b = request_block("api.venice.ai", "/api/v1/chat/completions", &[]);
+         assert_eq!(*b.last().unwrap(), 0xbe);
+         // Everything but the credential reference decodes statelessly.
+         let f = hpack::decode_block(&b[..b.len() - 1]).unwrap();
+diff --git a/crypto/relay/src/h2_session.rs b/crypto/relay/src/h2_session.rs
+index b0668d3..d411689 100644
+--- a/crypto/relay/src/h2_session.rs
++++ b/crypto/relay/src/h2_session.rs
+@@ -481,7 +481,20 @@ pub(crate) fn head_written(st: &mut Session) {
+     st.deadline = Some(h.idle_deadline());
+ }
+ 
+-/// `request`: the terms of the next request (kind, model, cap or count, body length).
++/// An e2ee request's public keys: ed25519, 64 lowercase hex each.
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub(crate) struct E2eeKeys {
++    client_pub: String,
++    model_pub: String,
++}
++
++fn is_key(k: &str) -> bool {
++    k.len() == 64 && k.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
++}
++
++/// `request`: the terms of the next request (kind, model, cap or count, body
++/// length, and with an e2ee offer the request's public keys).
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn on_request(
+     app: &Arc<AppState>,
+@@ -494,6 +507,7 @@ pub(crate) fn on_request(
+     body_len: usize,
+     suffix: Option<&str>,
+     count: Option<u64>,
++    e2ee: Option<&E2eeKeys>,
+ ) -> Result<()> {
+     if st.state != SessionState::Body {
+         bail!("request before the connection head was written");
+@@ -557,7 +571,17 @@ pub(crate) fn on_request(
+         refuse!("declared body length {body_len} outside {}..={}", canonical.len() + 1, app.max_body);
+     }
+     let stream = h2::request_stream(n);
+-    let block = h2::request_block(&app.offer.upstream_host, &path);
++    // The E2EE header fields carry the client's keys, never N's choice: the
++    // client's HEADERS record must be exactly this block.
++    let host = &app.offer.upstream_host;
++    let block = match (app.offer.e2ee, e2ee) {
++        (true, Some(k)) if is_key(&k.client_pub) && is_key(&k.model_pub) => {
++            h2::request_block(host, &path, &h2::e2ee_fields(&k.model_pub, &k.client_pub))
++        }
++        (true, _) => refuse!("an e2ee request needs e2ee.client_pub and e2ee.model_pub, 64 lowercase hex each"),
++        (false, Some(_)) => refuse!("this offer has no e2ee"),
++        (false, None) => h2::request_block(host, &path, &[]),
++    };
+     let ctl_before = recent_ctl_outside(h.ctl_outside_at, std::time::Instant::now(), goaway_window(h.cfg.idle_secs));
+     h.requests = n;
+     h.req = Some(Req {
+@@ -1554,7 +1578,7 @@ mod tests {
+             cap: MAX_SERVER_BYTES,
+             body_len,
+             suffix: suffix.into(),
+-            block: h2::request_block("h", "/api/v1/chat/completions"),
++            block: h2::request_block("h", "/api/v1/chat/completions", &[]),
+             records: 0,
+             data_bytes: 0,
+             complete: false,
+@@ -1598,7 +1622,7 @@ mod tests {
+ 
+     #[test]
+     fn records_are_classified_by_position_and_length() {
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         let mut st = session_with_request(5000, ",\"model\":\"m\"}");
+         // HEADERS, a DATA frame of 4000 bytes, the last one of 1000; fed in odd pieces.
+         let mut bytes = record(9 + block + 1);
+@@ -1618,7 +1642,7 @@ mod tests {
+ 
+     #[test]
+     fn malformed_request_records_are_refused() {
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         // A first record that is not the HEADERS frame's length.
+         let mut st = session_with_request(5000, "sfx");
+         assert!(client_bytes(&mut st, &record(9 + block + 2)).is_err());
+@@ -1695,7 +1719,7 @@ mod tests {
+     /// carries a HEADERS frame fails its proof.
+     #[test]
+     fn a_cancelled_request_lends_its_credential_reference_to_nothing() {
+-        let block = h2::request_block("h", "/api/v1/chat/completions");
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]);
+         for next_stream in [3u32, 5] {
+             let mut st = session_with_request(300, "sfx");
+             client_bytes(&mut st, &record(9 + block.len() + 1)).unwrap();
+@@ -1833,8 +1857,12 @@ mod tests {
+     // --- disclosures, proofs and the write gate, against a loopback "upstream" ---
+ 
+     fn app_state(node_settles: bool) -> Arc<AppState> {
++        Arc::new(app_state_parts(node_settles))
++    }
++
++    fn app_state_parts(node_settles: bool) -> AppState {
+         let offer: Offer = serde_json::from_str(include_str!("../offer.venice.json")).unwrap();
+-        Arc::new(AppState {
++        AppState {
+             key: Arc::new(Zeroizing::new(b"k".repeat(42))),
+             offer: Arc::new(offer),
+             host: "api.venice.ai".into(),
+@@ -1849,7 +1877,7 @@ mod tests {
+             token_hash: None,
+             h2_guard: H2Guard::new(H2_WITHDRAW_FOR, None),
+             stats: Default::default(),
+-        })
++        }
+     }
+ 
+     fn shared(app: &AppState) -> (Arc<SessionShared>, mpsc::UnboundedReceiver<Ev>) {
+@@ -1918,7 +1946,7 @@ mod tests {
+ 
+     /// The request's two records (HEADERS, one DATA) arrive; returns them.
+     fn send_request(st: &mut Session, body_len: usize) -> Vec<Vec<u8>> {
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         let recs = vec![record(9 + block + 1), record(10 + body_len)];
+         for r in &recs {
+             client_bytes(st, r).unwrap();
+@@ -1975,7 +2003,7 @@ mod tests {
+         on_ctl(&mut st, "settings_ack").unwrap();
+         client_bytes(&mut st, &record(10)).unwrap();
+         // While the request is incomplete no proof is asked for.
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         client_bytes(&mut st, &record(9 + block + 1)).unwrap();
+         pump(&sh, &tx, &mut st, &log, &mut w).await.unwrap();
+         assert!(texts(&mut rx).is_empty());
+@@ -2026,7 +2054,7 @@ mod tests {
+         let (mut w, mut up) = upstream().await;
+         let log = RelayLog::default();
+         let mut st = open_session(9000);
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         for inner in [9 + block + 1, 10 + 4000, 10 + 4000, 10 + 1000] {
+             client_bytes(&mut st, &record(inner)).unwrap();
+         }
+@@ -2053,7 +2081,7 @@ mod tests {
+     /// Feed a request of `data` DATA records (each `size` payload bytes, the
+     /// last holding the rest) and return the HEADERS record's inner length.
+     fn feed_many(st: &mut Session, body_len: usize, data: usize, size: usize) {
+-        let block = h2::request_block("h", "/api/v1/chat/completions").len();
++        let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+         client_bytes(st, &record(9 + block + 1)).unwrap();
+         for i in 0..data {
+             let n = if i + 1 == data { body_len - size * (data - 1) } else { size };
+@@ -2119,7 +2147,7 @@ mod tests {
+         assert_eq!(next as usize, data + 1);
+         assert!(st.h2.as_ref().unwrap().req.as_ref().unwrap().released);
+         assert!(st.h2.as_ref().unwrap().queue.is_empty());
+-        let want = (data + 1) * 21 + 10 + h2::request_block("h", "/api/v1/chat/completions").len() + data * 10 + body_len;
++        let want = (data + 1) * 21 + 10 + h2::request_block("h", "/api/v1/chat/completions", &[]).len() + data * 10 + body_len;
+         drop(w);
+         reader.await.unwrap();
+         assert_eq!(got.lock().unwrap().len(), want);
+@@ -2334,7 +2362,7 @@ mod tests {
+         let (tx, mut rx) = mpsc::unbounded_channel();
+         let sfx = image_suffix(&app, "img", 2);
+         let req = |st: &mut Session, kind: Option<&str>, max_tokens: u64, suffix: Option<&str>, count: Option<u64>| {
+-            on_request(&app, &tx, st, 1, kind, "img".into(), max_tokens, sfx.len() + 40, suffix, count)
++            on_request(&app, &tx, st, 1, kind, "img".into(), max_tokens, sfx.len() + 40, suffix, count, None)
+         };
+         // Refused: no suffix, max_tokens, a count that is not the suffix's, a
+         // suffix for another model, a tampered pin, an unknown kind; a chat
+@@ -2360,8 +2388,8 @@ mod tests {
+         assert_eq!((m[0]["type"].as_str(), m[0]["suffix"].as_str(), m[0]["stream"].as_u64()), (Some("request_ok"), Some(sfx.as_str()), Some(3)));
+         let q = st.h2.as_ref().unwrap().req.as_ref().unwrap();
+         assert_eq!(q.images, Some(2));
+-        assert_eq!(q.block, h2::request_block("api.venice.ai", "/api/v1/image/generate"));
+-        assert_ne!(q.block, h2::request_block("api.venice.ai", "/api/v1/chat/completions"));
++        assert_eq!(q.block, h2::request_block("api.venice.ai", "/api/v1/image/generate", &[]));
++        assert_ne!(q.block, h2::request_block("api.venice.ai", "/api/v1/chat/completions", &[]));
+         assert_eq!(q.cap, app.offer.endpoints.images.as_ref().unwrap().max_response_bytes);
+         // A connection whose offer serves chat only refuses an image request.
+         let mut st = open_session(300);
+@@ -2382,8 +2410,8 @@ mod tests {
+     ) {
+         let sfx = image_suffix(app, "img", 1);
+         let body_len = sfx.len() + 60;
+-        on_request(app, tx, st, n, Some("images"), "img".into(), 0, body_len, Some(&sfx), Some(1)).unwrap();
+-        let block = h2::request_block("api.venice.ai", "/api/v1/image/generate").len();
++        on_request(app, tx, st, n, Some("images"), "img".into(), 0, body_len, Some(&sfx), Some(1), None).unwrap();
++        let block = h2::request_block("api.venice.ai", "/api/v1/image/generate", &[]).len();
+         for r in [record(9 + block + 1), record(10 + body_len)] {
+             client_bytes(st, &r).unwrap();
+         }
+@@ -2409,7 +2437,7 @@ mod tests {
+         }
+         // Before the proof: nothing can be accepted.
+         let sfx = image_suffix(&app, "img", 1);
+-        on_request(&app, &tx, &mut st, 1, Some("images"), "img".into(), 0, sfx.len() + 60, Some(&sfx), Some(1)).unwrap();
++        on_request(&app, &tx, &mut st, 1, Some("images"), "img".into(), 0, sfx.len() + 60, Some(&sfx), Some(1), None).unwrap();
+         assert!(on_accept(&app, &mut st, &tx, &log, Some(1), Some(log.server_app_records)).is_err());
+         st.h2.as_mut().unwrap().req = None;
+         st.h2.as_mut().unwrap().requests = 0;
+@@ -2423,7 +2451,7 @@ mod tests {
+         let mut tail = sfx.clone().into_bytes();
+         tail.push(0x17);
+         assert!(p.windows.iter().any(|x| x.seq == 1 && x.expected.ends_with(&tail)));
+-        let headers = h2::frame(h2::HEADERS, h2::END_HEADERS, 3, &h2::request_block("api.venice.ai", "/api/v1/image/generate"));
++        let headers = h2::frame(h2::HEADERS, h2::END_HEADERS, 3, &h2::request_block("api.venice.ai", "/api/v1/image/generate", &[]));
+         assert!(p.windows.iter().any(|x| x.seq == 0 && x.expected.starts_with(&headers[..16])));
+         assert!(m.iter().any(|x| x["type"] == "body_released"));
+ 
+@@ -2454,7 +2482,7 @@ mod tests {
+         assert!(on_accept(&app, &mut st, &tx, &log, Some(1), Some(n)).is_err());
+ 
+         // A chat request on the same connection is not settled by accept.
+-        on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None).unwrap();
++        on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None, None).unwrap();
+         assert!(on_accept(&app, &mut st, &tx, &log, Some(2), Some(log.server_app_records)).is_err());
+     }
+ 
+@@ -2472,8 +2500,8 @@ mod tests {
+         }
+         let sfx = image_suffix(&app, "img", 1);
+         let body_len = sfx.len() + 60;
+-        on_request(&app, &tx, &mut st, 1, Some("images"), "img".into(), 0, body_len, Some(&sfx), Some(1)).unwrap();
+-        let block = h2::request_block("api.venice.ai", "/api/v1/image/generate").len();
++        on_request(&app, &tx, &mut st, 1, Some("images"), "img".into(), 0, body_len, Some(&sfx), Some(1), None).unwrap();
++        let block = h2::request_block("api.venice.ai", "/api/v1/image/generate", &[]).len();
+         for r in [record(9 + block + 1), record(10 + body_len)] {
+             client_bytes(&mut st, &r).unwrap();
+         }
+@@ -2543,7 +2571,7 @@ mod tests {
+         let u = m.iter().find(|x| x["type"] == "usage").unwrap();
+         assert_eq!((u["n"].as_u64(), u["http"].as_str(), u["model"].as_str()), (Some(1), Some("2"), Some("m")));
+         // Request 2 on the same connection, released; no response yet.
+-        on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None).unwrap();
++        on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None, None).unwrap();
+         let block = st.h2.as_ref().unwrap().req.as_ref().unwrap().block.len();
+         client_bytes(&mut st, &record(9 + block + 1)).unwrap();
+         client_bytes(&mut st, &record(10 + 400)).unwrap();
+@@ -3156,10 +3184,10 @@ mod tests {
+         let (tx, _rx) = mpsc::unbounded_channel();
+         let mut st = open_session(300);
+         // One in flight: no second.
+-        assert!(on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None).is_err());
++        assert!(on_request(&app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None, None).is_err());
+         st.h2.as_mut().unwrap().req = None;
+         let ok = |st: &mut Session, n: u32, kind: Option<&str>, model: &str, max_tokens: u64, len: usize, suffix: Option<&str>| {
+-            let r = on_request(&app, &tx, st, n, kind, model.into(), max_tokens, len, suffix, None);
++            let r = on_request(&app, &tx, st, n, kind, model.into(), max_tokens, len, suffix, None, None);
+             if r.is_ok() {
+                 let h = st.h2.as_mut().unwrap();
+                 h.req = None;
+@@ -3188,7 +3216,38 @@ mod tests {
+         let mut early = open_session(300);
+         early.h2.as_mut().unwrap().req = None;
+         early.state = SessionState::AwaitHead;
+-        assert!(on_request(&app, &tx, &mut early, 2, None, "m".into(), 20, 400, None, None).is_err());
++        assert!(on_request(&app, &tx, &mut early, 2, None, "m".into(), 20, 400, None, None, None).is_err());
++    }
++
++    #[test]
++    fn e2ee_requests_carry_the_clients_keys_in_the_block() {
++        let plain = app_state(false);
++        let mut offer = (*plain.offer).clone();
++        offer.e2ee = true;
++        let e2ee = Arc::new(AppState { offer: Arc::new(offer), ..app_state_parts(false) });
++        let (tx, _rx) = mpsc::unbounded_channel();
++        let keys = |c: &str, m: &str| E2eeKeys { client_pub: c.into(), model_pub: m.into() };
++        let (c, m) = ("c".repeat(64), "a".repeat(64));
++        let try_req = |app: &Arc<AppState>, k: Option<&E2eeKeys>| {
++            let mut st = open_session(300);
++            st.h2.as_mut().unwrap().req = None;
++            on_request(app, &tx, &mut st, 2, None, "m".into(), 20, 400, None, None, k).map(|_| st.h2.unwrap().req.unwrap().block)
++        };
++        let host = e2ee.offer.upstream_host.clone();
++        let path = "/api/v1/chat/completions";
++        assert_eq!(try_req(&e2ee, Some(&keys(&c, &m))).unwrap(), h2::request_block(&host, path, &h2::e2ee_fields(&m, &c)));
++        // Refused before anything is held: no keys, malformed keys, keys on a plain offer.
++        for (app, k) in [
++            (&e2ee, None),
++            (&e2ee, Some(keys(&c.to_uppercase(), &m))),
++            (&e2ee, Some(keys(&c[1..], &m))),
++            (&e2ee, Some(keys(&c, &format!("{}g", &m[1..])))),
++            (&plain, Some(keys(&c, &m))),
++        ] {
++            let r = try_req(app, k.as_ref());
++            assert!(r.as_ref().is_err_and(|e| e.is::<Refused>()), "{k:?}");
++        }
++        assert_eq!(try_req(&plain, None).unwrap(), h2::request_block(&host, path, &[]));
+     }
+ 
+     /// Control records are bounded for the whole connection, not only while
+@@ -3263,7 +3322,7 @@ mod tests {
+                 on_ctl(st, "ping_ack").unwrap();
+                 client_bytes(st, &record(10 + 8)).unwrap();
+             };
+-            let block = h2::request_block("h", "/api/v1/chat/completions").len();
++            let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+             if ctl == 2 {
+                 ping(&mut st);
+                 ping(&mut st);
+@@ -3460,7 +3519,7 @@ mod tests {
+                 assert!(recent_ctl_outside(h.ctl_outside_at, now, goaway_window(h.cfg.idle_secs)));
+                 h.req.as_mut().unwrap().ctl_written = true;
+             }
+-            let block = h2::request_block("h", "/api/v1/chat/completions").len();
++            let block = h2::request_block("h", "/api/v1/chat/completions", &[]).len();
+             client_bytes(&mut st, &record(9 + block + 1)).unwrap();
+             if case == 2 {
+                 settings_ack(&mut st);
+@@ -3551,7 +3610,7 @@ mod tests {
+             }
+             st.h2.as_mut().unwrap().settings_seen = true;
+             st.state = SessionState::Body;
+-            on_request(&app, &tx, &mut st, 1, None, "m".into(), 10, 300, None, None).unwrap();
++            on_request(&app, &tx, &mut st, 1, None, "m".into(), 10, 300, None, None, None).unwrap();
+             assert_eq!(st.h2.as_ref().unwrap().req.as_ref().unwrap().ctl_written, marked, "{kind} {age:?}");
+         }
+     }
+diff --git a/crypto/relay/src/main.rs b/crypto/relay/src/main.rs
+index 936c5ed..f05fb4c 100644
+--- a/crypto/relay/src/main.rs
++++ b/crypto/relay/src/main.rs
+@@ -128,6 +128,11 @@ struct Offer {
+     /// index, sequential requests.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     h2: Option<h2::H2Block>,
++    /// NEAR AI E2EE v2 (PAWS Design C): every request carries the client's
++    /// and the model's public keys, and its header block ends with the six
++    /// E2EE header fields (`h2::e2ee_fields`). Framing "2" only.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    e2ee: bool,
+ }
+ 
+ /// See `Offer::chat_model_filter`.
+@@ -1411,6 +1416,7 @@ async fn main() -> Result<()> {
+             endpoints: Endpoints::default(),
+             http: Vec::new(),
+             h2: None,
++            e2ee: false,
+         }
+     };
+     offer.node_settles = node_settles;
+@@ -1591,6 +1597,10 @@ fn check_http_list(offer: &mut Offer) -> Result<()> {
+     if !wants_h2 && offer.h2.is_some() {
+         warn!("the offer has an h2 block but its http does not list \"2\": framing \"2\" is not offered");
+     }
++    // The E2EE header fields exist only in the HTTP/2 header block.
++    if offer.e2ee && offer.http != ["2"] {
++        bail!("an e2ee offer's http must be exactly [\"2\"]");
++    }
+     Ok(())
+ }
+ 
+@@ -1732,6 +1742,9 @@ enum ClientMsg {
+         /// An image request: the image count (it must be the suffix's).
+         #[serde(default)]
+         count: Option<u64>,
++        /// An e2ee offer: the request's public keys (`h2_session::on_request`).
++        #[serde(default)]
++        e2ee: Option<h2_session::E2eeKeys>,
+     },
+     /// Framing "2": the client's next record is this control frame
+     /// (`settings_ack`, `ping_ack`, `rst_stream`; no `window_update`, §5.1).
+@@ -1944,7 +1957,7 @@ async fn session_inner(socket: WebSocket, app: Arc<AppState>) -> Result<()> {
+                             bail!("control message of {} bytes (limit {MAX_CONTROL_TEXT})", t.len());
+                         }
+                         match serde_json::from_str::<ClientMsg>(&t).map_err(|e| anyhow!("bad control: {e}"))? {
+-                            ClientMsg::Request { n, kind, model, max_tokens, body_len, suffix, count } => {
++                            ClientMsg::Request { n, kind, model, max_tokens, body_len, suffix, count, .. } => {
+                                 if !client_pending.is_empty() {
+                                     bail!("framing 1.1: a request after the ClientHello");
+                                 }
+@@ -2813,11 +2826,11 @@ async fn handle_control(
+     match msg {
+         // Handled once, before the upstream connection exists (handle_setup).
+         ClientMsg::Setup { .. } => bail!("duplicate setup"),
+-        ClientMsg::Request { n, kind, model, max_tokens, body_len, suffix, count } => {
++        ClientMsg::Request { n, kind, model, max_tokens, body_len, suffix, count, e2ee } => {
+             if st.h2.is_none() {
+                 bail!("framing 1.1 carries one request, sent before the ClientHello");
+             }
+-            match h2_session::on_request(app, to_client, st, n, kind.as_deref(), model, max_tokens, body_len, suffix.as_deref(), count) {
++            match h2_session::on_request(app, to_client, st, n, kind.as_deref(), model, max_tokens, body_len, suffix.as_deref(), count, e2ee.as_ref()) {
+                 Err(e) if e.is::<Refused>() => send_refused(to_client, st, n, &e),
+                 other => other?,
+             }
+@@ -4156,6 +4169,13 @@ mod offer_tests {
+         // "2" without its block.
+         let mut o = Offer { http: vec!["2".into()], h2: None, ..base.clone() };
+         assert!(crate::check_http_list(&mut o).is_err());
++        // E2EE: framing "2" only.
++        let mut o = Offer { http: vec!["2".into()], e2ee: true, ..base.clone() };
++        crate::check_http_list(&mut o).unwrap();
++        for bad in [vec!["2", "1.1"], vec!["1.1"], vec![]] {
++            let mut o = Offer { http: bad.iter().map(|x| x.to_string()).collect(), e2ee: true, ..base.clone() };
++            assert!(crate::check_http_list(&mut o).is_err(), "{bad:?}");
++        }
+     }
+ 
+     #[test]

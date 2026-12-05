@@ -1,0 +1,175 @@
+/*
+ * Side-menu screens (Accounts & wallets, Connected apps, Address book, Transaction history, Signings, Scheduled payments):
+ * the screen's panel and Mittens split 60 : 40 (Home is 40 : 60, see HomePage.module.css).
+ */
+.main,
+:global([data-menu-open="true"]) .main {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+/* ---- Menu screens built here (AI agents and payments, Help): the same frame as the other menu panels. ---- */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+.intro {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+
+.subheading {
+  margin: var(--space-2) 0 0;
+  color: var(--color-heading);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A white box that turns blue on hover, its text switching to the on-blue colour. */
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: calc(64 * var(--u));
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.row:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.row:disabled {
+  opacity: 0.6;
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.rowLabel {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.rowHelp {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.row:hover:not(:disabled) .rowHelp {
+  color: color-mix(in srgb, var(--color-on-primary) 85%, transparent);
+}
+
+/* A switch on a blue (hovered) row: a light track so it still reads. */
+.row:hover [role="switch"][aria-checked="true"] {
+  background: color-mix(in srgb, var(--color-on-primary) 40%, transparent);
+}
+
+.rowButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex: none;
+}
+
+/* Buttons inside a row: white rounded rectangles, readable on the white row and on its blue hover. */
+.rowButton {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rowButton:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.soon {
+  flex: none;
+  font-size: var(--text-sm);
+}
+
+/* ---- Phone (mobile/pages.tsx shows How PAWS works): the phone pages' 56 px bar, title centred. ---- */
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .title {
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+}

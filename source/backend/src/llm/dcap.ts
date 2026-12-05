@@ -120,7 +120,7 @@ export class IntelCollateral {
 
   constructor(
     private readonly tor: Pick<TorFetcher, "fetch" | "freshCircuit">,
-    private readonly timeoutMs = 45_000,
+    private readonly timeoutMs = 20_000,
   ) {}
 
   async get(quote: Uint8Array, nowSecs: number, fresh = false): Promise<CollateralResult> {

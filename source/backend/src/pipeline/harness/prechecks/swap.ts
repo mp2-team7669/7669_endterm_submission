@@ -1,10 +1,11 @@
 /**
- * swap_tokens (step 5): swaps start from ETH (the transfer policy: the agent can only swap from ETH),
- * value at most MAX_TX_USD at the swap list's reference rates (same rule as swap.prepare), slippage
+ * swap_tokens (step 5): supported routes, value at most MAX_TX_USD at the swap list's reference
+ * rates (same rule as swap.prepare), slippage
  * at most MAX_SLIPPAGE_BPS, and a route exists. Token checks are token.ts's, balance is balance.ts's.
  */
 import type { Issue } from "../../../schemas/harness";
 import { MAX_SLIPPAGE_BPS } from "../../../swap/aggregator";
+import { supportsAtomicSwapPair } from "../../../tx/policy";
 import { formatUsd, isEth, issue, resolveAmount, verifiedToken } from "./facts";
 import type { Check } from "./types";
 
@@ -30,8 +31,10 @@ export const swapCheck: Check = {
     const soft: Issue[] = [];
     const from = verifiedToken(input.slots.from_token?.value ?? "");
     const to = verifiedToken(input.slots.to_token?.value ?? "");
-    if (from && !isEth(from)) hard.push(issue("swap.from_not_eth", `For now I can only swap from ETH, not from ${from.symbol}.`, "from_token"));
-    if (to && isEth(to)) hard.push(issue("swap.to_eth", "For now I can't swap into ETH; pick a token like USDC or DAI.", "to_token"));
+    if (from && to && !isEth(from) && !supportsAtomicSwapPair(from.symbol, to.symbol)) {
+      hard.push(issue("swap.unsupported_pair", "For token-input swaps, use USDC to WETH or ETH.", "to_token"));
+    }
+    if (from && isEth(from) && to && isEth(to)) hard.push(issue("swap.to_eth", "Choose a different token to receive.", "to_token"));
 
     const amount = resolveAmount(input);
     if (amount && from?.rateUsd) {

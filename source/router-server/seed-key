@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Inside the container: `docker exec paws-router seed-key [MSAT]` prints one test credential sk-<hex>;
+# `docker exec paws-router seed-key balance sk-<hex>` prints its balance.
+set -euo pipefail
+if [ "${1:-}" = "balance" ]; then
+  exec python /etc/paws-router/seed.py balance "$2"
+fi
+exec python /etc/paws-router/seed.py key "$@"

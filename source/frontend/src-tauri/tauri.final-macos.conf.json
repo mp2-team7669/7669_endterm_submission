@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "mainBinaryName": "paws",
+  "bundle": {
+    "externalBin": [
+      "binaries/paws-docreader",
+      "binaries/paws-reminders"
+    ],
+    "resources": {
+      "binaries/docreader/": "docreader/",
+      "binaries/third-party-notices.md": "third-party-notices.md"
+    },
+    "category": "Finance",
+    "shortDescription": "An AI-assisted Ethereum wallet (Sepolia test network)",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libatomic1",
+          "tor"
+        ]
+      }
+    }
+  }
+}

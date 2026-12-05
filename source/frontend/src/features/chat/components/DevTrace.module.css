@@ -1,0 +1,527 @@
+/* DEV ONLY: the agent's steps above a reply. TODO(frontend): remove with DevTrace.tsx. */
+
+.trace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  /* Spec 2.4: the steps dropdown sits in a box, each step in its own box. */
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.header,
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.header:hover,
+.row:hover {
+  background: var(--color-tile);
+  color: var(--color-text);
+}
+
+.header {
+  font-weight: 600;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.liveRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1);
+  color: var(--color-text);
+}
+
+.liveDot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-primary);
+  animation: livePulse 1.1s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.statusText {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
+}
+
+.statusText[data-status="blocked"],
+.statusText[data-status="failed"] {
+  color: var(--color-negative);
+}
+
+.statusText[data-status="flagged"],
+.statusText[data-status="skipped"] {
+  color: var(--color-heading);
+}
+
+.pills,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.catCount,
+.badge,
+.statusPill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.catCount,
+.badge {
+  background: var(--color-tile);
+  color: var(--color-text-muted);
+}
+
+.badge[data-category="security"],
+.catCount[data-category="security"] {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+}
+
+.badge[data-category="privacy"],
+.catCount[data-category="privacy"] {
+  background: color-mix(in srgb, var(--color-accent-teal) 14%, transparent);
+  color: var(--color-accent-teal);
+}
+
+.badge[data-category="llm"],
+.catCount[data-category="llm"] {
+  background: color-mix(in srgb, var(--color-accent-orange) 14%, transparent);
+  color: var(--color-accent-orange);
+}
+
+.badge[data-category="tool"],
+.catCount[data-category="tool"] {
+  background: color-mix(in srgb, var(--color-positive) 13%, transparent);
+  color: var(--color-positive);
+}
+
+.statusPill[data-status="blocked"],
+.statusPill[data-status="failed"] {
+  background: var(--paws-danger-bg);
+  color: var(--color-negative);
+}
+
+.statusPill[data-status="flagged"],
+.statusPill[data-status="skipped"] {
+  background: color-mix(in srgb, var(--paws-warning) 18%, transparent);
+  color: var(--color-heading);
+}
+
+.toolBtn {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.toolBtn:hover {
+  background: var(--color-tile);
+  color: var(--color-text);
+}
+
+/* › turns to ⌄ when open. */
+.chevron {
+  flex: none;
+  margin-top: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chevron {
+    transition: transform var(--transition-fast);
+  }
+}
+
+[aria-expanded="true"] > .chevron,
+.details[open] > .row > .chevron {
+  transform: rotate(90deg);
+}
+
+.details {
+  width: 100%;
+}
+
+.details > .row {
+  list-style: none;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.details > .row::-webkit-details-marker {
+  display: none;
+}
+
+.details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .details::details-content {
+    transition: block-size 0.18s ease-out, content-visibility 0.18s ease-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+.time {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dev {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--color-tile);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step,
+.liveRow {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.labelWrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text-subtle);
+}
+
+.step[data-failed="true"] .label,
+.step[data-failed="true"] .time {
+  color: var(--color-negative);
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 4px 0 var(--space-2) var(--space-4);
+}
+
+.detailTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.summaryFull {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.rawToggle {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.rawToggle:hover {
+  background: var(--color-tile);
+  color: var(--color-text);
+}
+
+.kicker {
+  margin: var(--space-1) 0 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.structBox {
+  max-height: 280px;
+  padding: var(--space-2);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.kvGrid,
+.kvNested {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.kvNested {
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--color-border);
+}
+
+.kvRow {
+  display: grid;
+  grid-template-columns: minmax(96px, 140px) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.kvRowWide {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kvKey {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.kvVal {
+  margin: 0;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.strVal,
+.numVal {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.mutedVal {
+  font-size: 11px;
+  color: var(--color-text-subtle);
+  font-style: italic;
+}
+
+.boolPill {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-tile);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.boolPill[data-val="true"] {
+  background: color-mix(in srgb, var(--color-positive) 14%, transparent);
+  color: var(--color-positive);
+}
+
+.textBlock {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chipItem {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-tile);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text);
+}
+
+.cardList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.subCard {
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.subCardHead {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+}
+
+.pre {
+  max-height: 240px;
+  margin: 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Phone: one compact 44 px row while closed; no text under 14 px once open. */
+:global(:root[data-phone]) .header {
+  min-height: 44px;
+}
+
+:global(:root[data-phone]) .trace,
+:global(:root[data-phone]) .trace * {
+  font-size: 14px;
+}
+
+:global(:root[data-phone]) .trace {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+
+:global(:root[data-phone]) .kvRow {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+:global(:root[data-phone]) .details > .row {
+  flex-wrap: wrap;
+}
+
+:global(:root[data-phone]) .labelWrap {
+  min-width: 60%;
+}
+
+:global(:root[data-phone]) .toolBtn,
+:global(:root[data-phone]) .rawToggle {
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+/* Phone: step names wrap instead of cutting to "Prompt…". */
+:global(:root[data-phone]) .label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

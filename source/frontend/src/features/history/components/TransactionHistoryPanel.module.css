@@ -1,0 +1,576 @@
+/* Figma "Transaction history". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+/* The filter tabs on the left, the Expenditures button on the right, one shared underline. */
+.filterRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex: none;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+/* Underlined tabs: the active one in the standard blue. */
+.tabs {
+  display: flex;
+  gap: var(--space-5);
+  flex: none;
+}
+
+.expenditures {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 500;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.expenditures:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.tab {
+  margin-bottom: -1px;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-md);
+}
+
+.tab:hover {
+  color: var(--color-primary);
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.day {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.row {
+  display: grid;
+  /* Fixed tag and amount columns so every status label lines up across rows. */
+  grid-template-columns: auto minmax(0, 1fr) calc(90 * var(--u)) calc(130 * var(--u));
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.row:hover {
+  background: var(--color-tile-hover);
+}
+
+.card[data-open="true"] .row {
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+/* Send green, receive red, swap (and approve) black. */
+.icon[data-kind="send"],
+.amount[data-kind="send"]:not([data-muted="true"]) {
+  color: var(--color-positive);
+}
+
+.icon[data-kind="receive"],
+.amount[data-kind="receive"]:not([data-muted="true"]) {
+  color: var(--color-negative);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.subtitle[data-initiator="mittens"] {
+  color: var(--color-primary);
+}
+
+.tag {
+  display: flex;
+  justify-content: center;
+  min-width: calc(90 * var(--u));
+}
+
+.tagText {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.tagText[data-tone="bad"] {
+  color: var(--color-negative);
+}
+
+.tagText[data-tone="wait"] {
+  color: var(--color-accent-orange);
+}
+
+.tagText[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: history-spin 0.9s linear infinite;
+}
+
+@keyframes history-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(2 * var(--u));
+}
+
+.amount {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+.amount[data-muted="true"] {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.time {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--color-border-strong);
+  font-size: var(--text-sm);
+}
+
+.details div {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.details dt {
+  color: var(--color-text-muted);
+}
+
+.details dd {
+  margin: 0;
+}
+
+.network,
+.hash {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.copy {
+  display: grid;
+  place-items: center;
+  width: calc(26 * var(--u));
+  height: calc(26 * var(--u));
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.copy:hover {
+  background: var(--color-surface-raised);
+}
+
+.explorerRow {
+  grid-column: 1 / -1;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.explorerLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.explorerLink:hover {
+  background: var(--color-menu-box);
+}
+
+.linkNote {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.empty {
+  margin: var(--space-6) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+/* Narrow column (side menu open): drop the centred tag column. */
+:global([data-menu-open="true"]) .row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+:global([data-menu-open="true"]) .tag {
+  display: none;
+}
+
+/* ---- Phone (Figma "Phone / Transaction history"): 56 px nav bar, pill tabs, two-line cards. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+  margin-bottom: 4px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .title {
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .filterRow {
+  border-bottom: 0;
+}
+
+:global(:root[data-phone]) .filter {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--paws-muted);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .filter select {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+  font: 600 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .scroll {
+  gap: 12px;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .group,
+:global(:root[data-phone]) .list {
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .day {
+  color: var(--paws-text);
+  font: 600 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .card {
+  border: 0;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+/* Title and amount on the first line; who, any status tag and when on the second. */
+:global(:root[data-phone]) .row {
+  grid-template-columns: 20px auto minmax(0, 1fr) minmax(0, max-content);
+  grid-template-areas: "icon title title amount" "icon sub tag time";
+  gap: 4px 8px;
+  min-height: 64px;
+  padding: 12px;
+  border-radius: 12px;
+}
+
+:global(:root[data-phone]) .row:hover {
+  background: transparent;
+}
+
+:global(:root[data-phone]) .text,
+:global(:root[data-phone]) .right {
+  display: contents;
+}
+
+:global(:root[data-phone]) .icon {
+  grid-area: icon;
+  width: 20px;
+  min-width: 0;
+  height: 20px;
+  min-height: 0;
+  background: transparent;
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .icon svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+:global(:root[data-phone]) .rowTitle {
+  grid-area: title;
+  color: var(--paws-text);
+  font: 600 16px/22px var(--paws-font);
+  white-space: normal;
+}
+
+:global(:root[data-phone]) .subtitle {
+  grid-area: sub;
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .subtitle[data-initiator="mittens"] {
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .tag {
+  grid-area: tag;
+  min-width: 0;
+}
+
+:global(:root[data-phone]) .tagText {
+  font: 500 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .tagText[data-tone="bad"] {
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .tagText svg {
+  width: 13px !important;
+  height: 13px !important;
+}
+
+:global(:root[data-phone]) .amount {
+  grid-area: amount;
+  align-self: start;
+  justify-self: end;
+  overflow-wrap: break-word;
+  text-align: right;
+  white-space: normal;
+  font: 500 15px/22px var(--paws-mono);
+}
+
+:global(:root[data-phone]) .time {
+  grid-area: time;
+  justify-self: end;
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+/* Two short facts per line; the hash gets a whole line. */
+:global(:root[data-phone]) .details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 16px 16px;
+  border-top-color: var(--paws-border);
+  font: 400 15px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .details div:has(.hash) {
+  grid-column: 1 / -1;
+}
+
+:global(:root[data-phone]) .details dt {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .copy {
+  width: 44px;
+  height: 44px;
+  margin: -12px 0;
+}
+
+:global(:root[data-phone]) .copy svg,
+:global(:root[data-phone]) .network img {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+:global(:root[data-phone]) .empty {
+  margin: 24px 0;
+  color: var(--paws-muted);
+  font: 400 16px/22px var(--paws-font);
+}

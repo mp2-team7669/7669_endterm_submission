@@ -1,0 +1,135 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LedgerHQ/clear-signing-erc7730-registry/master/specs/erc7730-v1.schema.json",
+  "context": {
+    "id": "MetaMask DelegationManager v1.3.0",
+    "contract": {
+      "deployments": [
+        { "chainId": 11155111, "address": "0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3" }
+      ]
+    },
+    "eip712": {
+      "deployments": [
+        { "chainId": 11155111, "address": "0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3" }
+      ],
+      "domain": {
+        "name": "DelegationManager",
+        "version": "1",
+        "chainId": 11155111,
+        "verifyingContract": "0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3"
+      },
+      "schemas": {
+        "Caveat": [
+          { "name": "enforcer", "type": "address" },
+          { "name": "terms", "type": "bytes" }
+        ],
+        "Delegation": [
+          { "name": "delegate", "type": "address" },
+          { "name": "delegator", "type": "address" },
+          { "name": "authority", "type": "bytes32" },
+          { "name": "caveats", "type": "Caveat[]" },
+          { "name": "salt", "type": "uint256" }
+        ]
+      }
+    }
+  },
+  "metadata": {
+    "owner": "MetaMask Delegation Framework",
+    "info": { "legalName": "MetaMask DelegationManager v1.3.0" },
+    "enums": {
+      "authority": {
+        "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff": "Root delegation"
+      }
+    },
+    "contracts": {
+      "0xdb9b1e94b5b69df7e401ddbede43491141047db3": "MetaMask DelegationManager v1.3.0",
+      "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b": "MetaMask EIP-7702 Delegator",
+      "0xde4f2fac4b3d87a1d9953ca5fc09fca7f366254f": "NonceEnforcer",
+      "0x146713078d39ecc1f5338309c28405ccf85abfbb": "ExactExecutionEnforcer",
+      "0x9bc0faf4aca5ae429f4c06aeeac517520cb16bd9": "NativeTokenPeriodTransferEnforcer",
+      "0x474e3ae7e169e940607cc624da8a15eb120139ab": "ERC20PeriodTransferEnforcer",
+      "0x1046bb45c8d673d4ea75321280db34899413c069": "TimestampEnforcer",
+      "0xe144b0b2618071b4e56f746313528a669c7e65c5": "RedeemerEnforcer",
+      "0x04658b29f6b82ed55274221a06fc97d318e25416": "LimitedCallsEnforcer"
+    }
+  },
+  "display": {
+    "formats": {
+      "redeemDelegations(bytes[] permissionContexts, bytes32[] modes, bytes[] executionCallDatas)": {
+        "intent": "Redeem scheduled delegation",
+        "fields": [
+          {
+            "path": "permissionContexts",
+            "label": "Delegation contexts",
+            "format": "raw"
+          },
+          {
+            "path": "modes",
+            "label": "Execution modes",
+            "format": "raw"
+          },
+          {
+            "path": "executionCallDatas",
+            "label": "Execution payloads",
+            "format": "raw"
+          }
+        ]
+      },
+      "disableDelegation((address delegate, address delegator, bytes32 authority, (address enforcer, bytes terms, bytes args)[] caveats, uint256 salt, bytes signature) delegation)": {
+        "intent": "Revoke delegation grant",
+        "fields": [
+          {
+            "path": "delegation.delegate",
+            "label": "Session key revoked",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "delegation.delegator",
+            "label": "Agent account",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "delegation.authority",
+            "label": "Authority",
+            "format": "enum",
+            "params": { "$ref": "$.metadata.enums.authority" }
+          },
+          {
+            "path": "delegation.salt",
+            "label": "Grant salt",
+            "format": "raw"
+          }
+        ]
+      },
+      "Delegation": {
+        "intent": "Grant a scheduled payment permission",
+        "fields": [
+          {
+            "path": "delegate",
+            "label": "Who may use it",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "delegator",
+            "label": "From agent account",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "authority",
+            "label": "Authority",
+            "format": "enum",
+            "params": { "$ref": "$.metadata.enums.authority" }
+          },
+          {
+            "path": "salt",
+            "label": "Grant salt",
+            "format": "raw"
+          }
+        ]
+      }
+    }
+  }
+}

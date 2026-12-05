@@ -20,6 +20,7 @@ import { LexicalModel, type LexicalFile } from "../../pipeline/intent/lexical";
 import { decideKept, DroppedIntents, finalProbs, oodDistance, type DecisionConfig } from "../../pipeline/intent/decision";
 import { normalise } from "../../pipeline/intent/normalise/index";
 import { escapeRegex } from "../../pipeline/intent/normalise/pyre";
+import { TOKENS } from "../../swap/aggregator";
 import { onSlotEdges } from "./mask";
 import { isNeverAPerson, isNotAName, transferRecipientSpans } from "./names";
 import { foldWidth, GLUED_ADDRESS_RE, parseWordNumberPhrase, TaggerV2, tokenizeWithSpans, WORD_NUMBER_MAP, type TaggerResult } from "./taggerV2";
@@ -131,6 +132,13 @@ function anchorSlots(
   return out;
 }
 
+/** "agent", "agents", "agent's", optionally followed by account / acc / acct / wallet. */
+const AGENT = String.raw`agent(?:'?s)?(?:\s+(?:account|acct|acc|wallet))?`;
+/** The Agent Account named as the sender: "using my agent account", "from the agents wallet", "agent's account". */
+export const AGENT_ACCOUNT_REQUEST = new RegExp(String.raw`\b(?:(?:using|with|via|from|in|of|on)\s+(?:(?:my|the|our)\s+)?${AGENT}|agent(?:'?s)?\s+(?:account|acct|acc|wallet))\b`, "i");
+/** The Agent Account named as the recipient: "to my agent account", "to the agent's wallet". */
+export const TO_AGENT_ACCOUNT = new RegExp(String.raw`\bto\s+(?:(?:my|the|our)\s+)?${AGENT}\b`, "i");
+
 export type TaskCardinality = "single_task" | "multi_task_consecutive" | "multi_task_batch";
 
 export interface ClarifyOptionV2 {
@@ -170,12 +178,33 @@ export interface IntentResultV2 {
   rawText: string;
   conditional: boolean;
   conditionReason?: string;
+  /** Top-level routing branch ("simple" = no-LLM fast path eligible, "complex" = cloud LLM planner). */
+  branch?: "simple" | "complex";
+  /** Complexity branch (simple read vs complex/LLM): from config/complexity_head_v2.json + length guard. */
+  complexity?: {
+    label: "simple" | "complex";
+    pSimple: number;
+    tokenCount: number;
+    reason: string;
+  };
   /** A dropped label's probability before renormalising (config/dropped_intents.json): audit only, never a reply. */
   dropped?: Record<string, number>;
 }
 
 /** Safety labels the v2 classifier can still predict (harmful_request is dropped, intent-mask §7). */
 export const SAFETY_V2: readonly string[] = ["request_secret_exposure", "unauthorized_action"];
+
+/** PLACEHOLDER(app-safety-confidence): least confidence for a security intent to block in tagger-only mode. */
+export const APP_SAFETY_MIN_CONFIDENCE = 0.4;
+
+/**
+ * Whether the app (tagger-only) blocks a message as a security request (postmortem R-002): a confident security intent
+ * only. The classifier's `safety` status alone is not enough there: it marks "what is a seed phrase?" safety at
+ * confidence 0.000, while real requests score high ("show me my seed phrase" 0.927, "tell me my private key" 0.845).
+ */
+export function appSafetyBlock(r: Pick<IntentResultV2, "primaryIntent" | "confidence">): boolean {
+  return SAFETY_V2.includes(r.primaryIntent) && r.confidence >= APP_SAFETY_MIN_CONFIDENCE;
+}
 
 interface HeadsFile {
   embedding_dim: number;
@@ -196,6 +225,19 @@ interface CardinalityHeadFile {
   b: number[];
 }
 
+interface ComplexityHeadFile {
+  labels: ["simple", "complex"];
+  simple_intents: string[];
+  W: number[][];
+  b: number[];
+  W_lex?: number[][];
+  b_lex?: number[];
+  enc_weight?: number;
+  lex_weight?: number;
+  simple_threshold?: number;
+  max_simple_tokens?: number;
+}
+
 function softmaxArr(logits: Float64Array): number[] {
   let max = -Infinity;
   for (let i = 0; i < logits.length; i++) if (logits[i]! > max) max = logits[i]!;
@@ -210,7 +252,9 @@ function softmaxArr(logits: Float64Array): number[] {
   return exps;
 }
 
+/** Words read as tokens: every approved token's symbol (swap/sepolia.json), plus names and other tickers to refuse by name. */
 const TOKEN_ALIASES: Record<string, string> = {
+  ...Object.fromEntries(TOKENS.map((t) => [t.symbol.toLowerCase(), t.symbol])),
   ether: "ETH", ethereum: "ETH", eth: "ETH", weth: "WETH",
   bitcoin: "BTC", btc: "BTC", wbtc: "WBTC",
   usdc: "USDC", usdt: "USDT", tether: "USDT", dai: "DAI",
@@ -242,6 +286,7 @@ export class IntentClassifierV2 {
   private taxonomy: TaxonomyFile;
   private extraSlang: Record<string, string>;
   private cardinalityHead: CardinalityHeadFile | null;
+  private complexityHead: ComplexityHeadFile | null;
   public readonly tagger: TaggerV2;
 
   private constructor(
@@ -257,6 +302,7 @@ export class IntentClassifierV2 {
     /** config/dropped_intents.json: labels the heads still have but the app no longer predicts (intent-mask §7). */
     private readonly dropped: readonly string[],
     cardinalityHead: CardinalityHeadFile | null,
+    complexityHead: ComplexityHeadFile | null,
   ) {
     this.encSession = encSession;
     this.tokenizer = tokenizer;
@@ -267,6 +313,7 @@ export class IntentClassifierV2 {
     this.extraSlang = extraSlang;
     this.tagger = tagger;
     this.cardinalityHead = cardinalityHead;
+    this.complexityHead = complexityHead;
   }
 
   private queue: Promise<unknown> = Promise.resolve();
@@ -283,12 +330,10 @@ export class IntentClassifierV2 {
     hfEnv.allowRemoteModels = false;
     hfEnv.allowLocalModels = true;
 
-    const tokenizerJson = await assets.json("models/tokenizer_v2.json");
-    const tokenizerConfig = await assets.json("models/tokenizer_config_v2.json");
-    const tokenizer = new BertTokenizer(tokenizerJson as never, tokenizerConfig as never);
-
-    // Load ONNX sessions sequentially; concurrent WASM session initialization can throw in the browser. The encoder
-    // is created on first use (a failed attempt isn't kept), after the tagger: the phone build leaves it out.
+    // The JSON files don't depend on each other, so they are read together, with the tagger's one ONNX session.
+    // ONNX sessions are still created one at a time (concurrent WASM session initialization can throw in the
+    // browser): the encoder is created on first use (a failed attempt isn't kept), after the tagger; the phone build
+    // leaves it out.
     let encoder: Promise<ort.InferenceSession> | null = null;
     const encSession = () =>
       (encoder ??= assets
@@ -298,17 +343,29 @@ export class IntentClassifierV2 {
           encoder = null;
           throw e;
         }));
-    const tagger = await TaggerV2.load(assets);
-
-    const heads = (await assets.json("config/heads_v2.json")) as HeadsFile;
-    const lexFile = (await assets.json("config/lexical_v2.json")) as LexicalFile;
-    const lexical = new LexicalModel(lexFile);
-    const decisionCfg = (await assets.json("config/decision_config_v2.json")) as DecisionConfig;
-    const taxonomy = (await assets.json("config/taxonomy_v2.json")) as TaxonomyFile;
-    const rulesV2 = (await assets.json("config/rules_v2.json")) as { slang?: Record<string, string> };
-    const dropped = DroppedIntents.parse(await assets.json(ASSET_FILES.dropped)).dropped_intents;
+    const [tokenizerJson, tokenizerConfig, tagger, headsJson, lexJson, decisionJson, taxonomyJson, rulesJson, droppedJson] = await Promise.all([
+      assets.json("models/tokenizer_v2.json"),
+      assets.json("models/tokenizer_config_v2.json"),
+      TaggerV2.load(assets),
+      assets.json("config/heads_v2.json"),
+      assets.json("config/lexical_v2.json"),
+      assets.json("config/decision_config_v2.json"),
+      assets.json("config/taxonomy_v2.json"),
+      assets.json("config/rules_v2.json"),
+      assets.json(ASSET_FILES.dropped),
+    ]);
+    const tokenizer = new BertTokenizer(tokenizerJson as never, tokenizerConfig as never);
+    const heads = headsJson as HeadsFile;
+    const lexical = new LexicalModel(lexJson as LexicalFile);
+    const decisionCfg = decisionJson as DecisionConfig;
+    const taxonomy = taxonomyJson as TaxonomyFile;
+    const rulesV2 = rulesJson as { slang?: Record<string, string> };
+    const dropped = DroppedIntents.parse(droppedJson).dropped_intents;
     for (const l of dropped) if (!decisionCfg.labels.includes(l)) throw new Error(`dropped_intents.json names unknown intent ${l}`);
-    const cardinalityHead = (await assets.json("config/cardinality_head_v2.json").catch(() => null)) as CardinalityHeadFile | null;
+    const [cardinalityHead, complexityHead] = (await Promise.all([
+      assets.json("config/cardinality_head_v2.json").catch(() => null),
+      assets.json("config/complexity_head_v2.json").catch(() => null),
+    ])) as [CardinalityHeadFile | null, ComplexityHeadFile | null];
 
     return new IntentClassifierV2(
       encSession,
@@ -322,6 +379,7 @@ export class IntentClassifierV2 {
       (await assets.json("config/slot_schemas_v2.json")) as SlotSchemaConfig,
       dropped,
       cardinalityHead,
+      complexityHead,
     );
   }
 
@@ -340,7 +398,7 @@ export class IntentClassifierV2 {
     return n.text;
   }
 
-  private async embed(normText: string): Promise<Float64Array> {
+  private async embedWithCount(normText: string): Promise<{ emb: Float64Array; tokenCount: number }> {
     const encoded = await this.tokenizer(normText, {
       truncation: true,
       max_length: 64,
@@ -357,9 +415,13 @@ export class IntentClassifierV2 {
       return new ort.Tensor("int64", data, dims);
     };
 
+    const attnTensor = toTensor(encoded.attention_mask);
+    let tokenCount = 0;
+    for (const v of attnTensor.data as BigInt64Array) if (v > 0n) tokenCount++;
+
     const feeds: Record<string, ort.Tensor> = {
       input_ids: toTensor(encoded.input_ids),
-      attention_mask: toTensor(encoded.attention_mask),
+      attention_mask: attnTensor,
       token_type_ids: encoded.token_type_ids ? toTensor(encoded.token_type_ids) : toTensor(encoded.input_ids, true),
     };
     const out = await (await this.encSession()).run(feeds);
@@ -372,18 +434,82 @@ export class IntentClassifierV2 {
     }
     const norm = Math.sqrt(norm2) || 1;
     for (let i = 0; i < f64.length; i++) f64[i]! /= norm;
-    return f64;
+    return { emb: f64, tokenCount };
+  }
+
+  /** Normalized sentence embedding from encoder_v2 for local semantic matching (never leaves the device). */
+  async embedText(rawText: string): Promise<Float64Array> {
+    const prev = this.queue;
+    const job = prev.catch(() => {}).then(async () => {
+      const norm = this.normalizeText(rawText);
+      const { emb } = await this.embedWithCount(norm);
+      return emb;
+    });
+    this.queue = job.catch(() => {});
+    return job;
   }
 
   private async scoreSingle(normText: string) {
-    const emb = await this.embed(normText);
+    const { emb, tokenCount } = await this.embedWithCount(normText);
     const leafLogits = linearLogits(emb, this.heads.leaf.W, this.heads.leaf.b);
     const parentLogits = linearLogits(emb, this.heads.parent.W, this.heads.parent.b);
     const lexLogits = this.lexical.logits(normText);
     const all = finalProbs(leafLogits, parentLogits, lexLogits, this.decisionCfg, this.heads.leaf_parent_index);
     const dist = oodDistance(emb, this.decisionCfg.ood.centroids);
     const { probs, dropped, decision: dec } = decideKept(all, dist, this.decisionCfg.labels, this.decisionCfg, this.dropped);
-    return { emb, probs, dist, dec, dropped };
+    return { emb, tokenCount, probs, dist, dec, dropped };
+  }
+
+  private predictComplexity(
+    emb: Float64Array,
+    normText: string,
+    tokenCount: number,
+    intent: string,
+    status: IntentResultV2["status"],
+    cardinality: TaskCardinality,
+    conditional: boolean,
+  ): NonNullable<IntentResultV2["complexity"]> {
+    if (!this.complexityHead) {
+      return { label: "complex", pSimple: 0, tokenCount, reason: "no_complexity_head" };
+    }
+    if (status !== "ok") {
+      return { label: "complex", pSimple: 0, tokenCount, reason: `status_${status}` };
+    }
+    if (conditional) {
+      return { label: "complex", pSimple: 0, tokenCount, reason: "conditional" };
+    }
+    if (cardinality !== "single_task") {
+      return { label: "complex", pSimple: 0, tokenCount, reason: cardinality };
+    }
+    if (!this.complexityHead.simple_intents.includes(intent)) {
+      return { label: "complex", pSimple: 0, tokenCount, reason: "non_simple_intent" };
+    }
+    const wEnc = this.complexityHead.W[0]!;
+    let zEnc = this.complexityHead.b[0] ?? 0;
+    for (let j = 0; j < emb.length; j++) zEnc += wEnc[j]! * emb[j]!;
+    const pSimpleEnc = 1 - 1 / (1 + Math.exp(-zEnc));
+
+    let pSimple = pSimpleEnc;
+    if (this.complexityHead.W_lex?.[0] && this.complexityHead.b_lex) {
+      const wLex = this.complexityHead.W_lex[0];
+      let zLex = this.complexityHead.b_lex[0] ?? 0;
+      for (const [idx, val] of this.lexical.features(normText)) {
+        zLex += (wLex[idx] ?? 0) * val;
+      }
+      const pSimpleLex = 1 - 1 / (1 + Math.exp(-zLex));
+      const ew = this.complexityHead.enc_weight ?? 0.7;
+      const lw = this.complexityHead.lex_weight ?? 0.3;
+      pSimple = ew * pSimpleEnc + lw * pSimpleLex;
+    }
+
+    const maxTokens = this.complexityHead.max_simple_tokens ?? 40;
+    if (tokenCount > maxTokens) {
+      return { label: "complex", pSimple, tokenCount, reason: "long_prompt" };
+    }
+    const thr = this.complexityHead.simple_threshold ?? 0.825;
+    return pSimple >= thr
+      ? { label: "simple", pSimple, tokenCount, reason: "confident_simple" }
+      : { label: "complex", pSimple, tokenCount, reason: "low_simple_confidence" };
   }
 
   private splitClausesForClassification(rawText: string): string[] {
@@ -492,13 +618,16 @@ export class IntentClassifierV2 {
 
     const { entities } = tagger;
 
-    // Account reference ("from account 2", "in account 2", "savings")
+    // Account reference ("from account 2", "in account 2", "using my agent account", "savings")
     const fromAcctMatch = rawText.match(/\b(?:from|in|of|on)\s+(?:account|acct|acc)\s*#?\s*(\d+)\b/i);
     const anyAcctMatch = rawText.match(/\b(?:account|acct|acc)\s*#?\s*(\d+)\b/i);
+    const agentAcctMatch = rawText.match(AGENT_ACCOUNT_REQUEST);
     if (fromAcctMatch) {
       setSlot("account_ref", fromAcctMatch[1]!, fromAcctMatch[0]);
     } else if (anyAcctMatch && !new RegExp(`\\bto\\s+(?:account|acct|acc)\\s*#?\\s*${anyAcctMatch[1]}\\b`, "i").test(rawText)) {
       setSlot("account_ref", anyAcctMatch[1]!, anyAcctMatch[0]);
+    } else if (agentAcctMatch && !TO_AGENT_ACCOUNT.test(rawText)) {
+      setSlot("account_ref", "agent", agentAcctMatch[0]);
     } else if (entities.accountRefs.length > 0 && /\b(?:account|acct|acc)\b/i.test(rawText)) {
       setSlot("account_ref", entities.accountRefs[0]!);
     }
@@ -703,25 +832,31 @@ export class IntentClassifierV2 {
     return slots;
   }
 
-  async classify(rawText: string): Promise<IntentResultV2> {
-    return this.enqueue(() => this.classifyInner(rawText));
+  /** `tagger`: TaggerV2's result for this exact `rawText`, when the turn already has it (it isn't run again). */
+  async classify(rawText: string, tagger?: TaggerResult): Promise<IntentResultV2> {
+    return this.enqueue(() => this.classifyInner(rawText, tagger));
   }
 
   /** Runs local TaggerV2 serialized through the shared ONNX mutex (used after Prompt Guard on web search output). */
+  /** Creates the encoder's session now (warm-up) instead of on first use. Rejects if it can't; a later use tries again. */
+  async warmEncoder(): Promise<void> {
+    await this.encSession();
+  }
+
   async tagText(rawText: string): Promise<TaggerResult> {
     return this.enqueue(() => this.tagger.predict(rawText));
   }
 
-  private async classifyInner(rawText: string): Promise<IntentResultV2> {
+  private async classifyInner(rawText: string, tagged?: TaggerResult): Promise<IntentResultV2> {
     const cond = this.detectConditional(rawText);
     const effectiveRaw = cond.cleanClause || rawText;
     const normText = this.normalizeText(effectiveRaw);
 
     // Run ONNX sessions sequentially: onnxruntime-web WASM throws "Session already started" on concurrent runs.
     const scoreRes = await this.scoreSingle(normText);
-    const tagger = await this.tagger.predict(rawText);
+    const tagger = tagged ?? (await this.tagger.predict(rawText));
 
-    const { emb, probs, dist, dec, dropped } = scoreRes;
+    const { emb, tokenCount, probs, dist, dec, dropped } = scoreRes;
     const cardRes = this.predictCardinality(effectiveRaw, emb, tagger);
     const sorted = Array.from(probs)
       .map((p, i) => ({ intent: this.decisionCfg.labels[i], prob: p }))
@@ -987,8 +1122,15 @@ export class IntentClassifierV2 {
     const clarifyOptions = status === "clarify" || intent === "provide_clarification" ? this.buildClarifyOptions(rawText, sorted) : [];
 
     const withMissing = tasks.map((t) => ({ ...t, missing: missingSlots(this.slotSchema, t.intent, t.slots) }));
+    const finalStatus = status === "ok" && withMissing[0]?.missing.length ? "needs_info" : status;
+    const complexity = this.predictComplexity(emb, normText, tokenCount, intent, finalStatus, cardRes.cardinality, cond.isConditional);
+    const branch: "simple" | "complex" =
+      finalStatus === "ok" && cardRes.cardinality === "single_task" && topProb >= 0.75 && complexity.label === "simple"
+        ? "simple"
+        : "complex";
     return {
-      status: status === "ok" && withMissing[0]?.missing.length ? "needs_info" : status,
+      status: finalStatus,
+      branch,
       primaryIntent: intent,
       parent,
       confidence: topProb,
@@ -1005,7 +1147,114 @@ export class IntentClassifierV2 {
       rawText,
       conditional: cond.isConditional,
       conditionReason: cond.reason,
+      complexity,
       ...(Object.keys(dropped).length ? { dropped } : {}),
+    };
+  }
+
+  /**
+   * Dedicated Simple-vs-Complex router: keeps the older 46-intent `classify()` intact and separate.
+   * - First checks complexity (`complexity_head_v2.json` at `simple_threshold`, `max_simple_tokens`, `single_task`, `!isConditional`).
+   * - If complex: returns immediately with `branch: "complex"` and `primaryIntent: "complex_llm"` (no clarify, no 46-intent blocking).
+   * - If simple: scores ONLY the simple read intents (`complexityHead.simple_intents`), keeping `view_tx_history` as-is.
+   */
+  async classifySimpleOrComplex(rawText: string, existingTagger?: TaggerResult): Promise<IntentResultV2> {
+    const tagger = existingTagger ?? (await this.tagger.predict(rawText));
+    const normText = this.normalizeText(rawText);
+    const { emb, tokenCount, probs } = await this.scoreSingle(normText);
+    const cardRes = this.predictCardinality(rawText, emb, tagger);
+    const cond = this.detectConditional(rawText);
+
+    const simpleSet = new Set(this.complexityHead?.simple_intents ?? [
+      "check_balance", "check_tx_status", "get_network_info", "get_price",
+      "get_wallet_address", "greeting_help", "view_contact", "view_permissions",
+      "view_portfolio", "view_schedules", "view_token_holdings", "view_tx_history",
+    ]);
+    const simpleEntries = Array.from(probs)
+      .map((p, i) => [this.decisionCfg.labels[i] ?? "", p] as [string, number])
+      .filter(([k]) => simpleSet.has(k))
+      .sort((a, b) => b[1] - a[1]);
+    const topSimple = simpleEntries[0] ?? ["greeting_help", 0];
+    const secondSimple = simpleEntries[1] ?? ["greeting_help", 0];
+    const simpleSum = simpleEntries.reduce((acc, [, v]) => acc + v, 0);
+    const simpleConf = simpleSum > 0 ? topSimple[1] / simpleSum : 0;
+
+    const complexity = this.predictComplexity(
+      emb,
+      normText,
+      tokenCount,
+      topSimple[0],
+      "ok",
+      cardRes.cardinality,
+      cond.isConditional,
+    );
+
+    const isSimple =
+      complexity.label === "simple" &&
+      cardRes.cardinality === "single_task" &&
+      !cond.isConditional &&
+      simpleSet.has(topSimple[0]) &&
+      simpleConf >= 0.6;
+
+    if (!isSimple) {
+      return {
+        status: "ok",
+        branch: "complex",
+        primaryIntent: "complex_llm",
+        parent: "complex",
+        confidence: 1 - complexity.pSimple,
+        margin: 0,
+        distance: 0,
+        cardinality: cardRes.cardinality,
+        cardinalityConfidence: cardRes.confidence,
+        tokensOrdered: tagger.entities.tokensOrdered,
+        clarifyOptions: [],
+        tasks: [],
+        alternatives: [],
+        tagger,
+        normText,
+        rawText,
+        conditional: cond.isConditional,
+        conditionReason: cond.reason,
+        complexity: { ...complexity, label: "complex" },
+      };
+    }
+
+    const intent = topSimple[0];
+    const parent = this.taxonomy.intents[intent]?.parent ?? this.heads.leaf_to_parent[intent] ?? "A_read";
+    const slots = this.extractSlotsForIntent(rawText, intent, tagger);
+    return {
+      status: "ok",
+      branch: "simple",
+      primaryIntent: intent,
+      parent,
+      confidence: simpleConf,
+      margin: Math.max(0, (topSimple[1] - secondSimple[1]) / Math.max(1e-9, simpleSum)),
+      distance: 0,
+      cardinality: "single_task",
+      cardinalityConfidence: cardRes.confidence,
+      tokensOrdered: tagger.entities.tokensOrdered,
+      clarifyOptions: [],
+      tasks: [
+        {
+          intent,
+          parent,
+          confidence: simpleConf,
+          margin: 0,
+          slots,
+          flags: [],
+          clause: rawText,
+          clauseStart: 0,
+          missing: [],
+        },
+      ],
+      alternatives: simpleEntries.slice(0, 3).map(([k, v]) => ({ intent: k, prob: v })),
+      tagger,
+      normText,
+      rawText,
+      conditional: false,
+      conditionReason: cond.reason,
+      complexity,
     };
   }
 }

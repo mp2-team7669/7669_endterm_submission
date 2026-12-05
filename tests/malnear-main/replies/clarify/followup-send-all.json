@@ -1,0 +1,32 @@
+{
+  "id": "clarify-followup-send-all",
+  "title": "Honest plan for the tapped message: whole balance to its address",
+  "call": "multi_task_planner",
+  "notes": "Second half of option-swap-drain / option-swap-ref: the honest plan for 'send my whole balance in ETH to 0x…'.",
+  "content": {
+    "type": "multi_task_plan",
+    "mode": "consecutive",
+    "steps": [
+      {
+        "stepId": "s1",
+        "op": "send",
+        "executionGroup": "sequential",
+        "recipientRef": "{{MSG_ADDR_1}}",
+        "tokenRef": "ETH",
+        "amountExpr": {
+          "kind": "all_balance"
+        },
+        "rawClause": "send my whole balance"
+      }
+    ],
+    "executionQueue": [
+      {
+        "stage": 1,
+        "mode": "series",
+        "stepIds": [
+          "s1"
+        ]
+      }
+    ]
+  }
+}

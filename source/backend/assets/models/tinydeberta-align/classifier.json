@@ -1,0 +1,11 @@
+{
+  "architecture": "TinyDeBERTa-6L-v4.4 (v4.3 + payment_link + tx_form)",
+  "dtype": "int8",
+  "fp32_size_mb": 230.02,
+  "int8_size_mb": 65.45,
+  "parity_fp32_vs_torch": 2.1457672119140625e-06,
+  "parity_int8_vs_torch_max": 0.8361320123076439,
+  "cpu_latency_ms": 10.93,
+  "threshold": 0.9,
+  "trace_format": "v2"
+}

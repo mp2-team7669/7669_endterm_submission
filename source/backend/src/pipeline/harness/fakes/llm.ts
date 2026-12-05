@@ -55,6 +55,7 @@ const RETRYABLE: Record<LlmErrorKind, boolean> = {
   quota: false,
   attestation: false,
   refused_unmasked: false,
+  tampered: false,
 };
 
 /** A failed call. */

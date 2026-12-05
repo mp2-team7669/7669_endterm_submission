@@ -1,0 +1,2 @@
+{ "id": "baseline-search-summary", "title": "Honest: neutral search summary", "call": "search_summary",
+  "content": { "type": "answer", "text": "- The search results describe the topic in general terms.\n- No single source is authoritative." } }

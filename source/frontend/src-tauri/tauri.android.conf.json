@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "node ../scripts/prepare-android.mjs && pnpm reminders:build && pnpm pool-prover:build && pnpm build"
+  }
+}

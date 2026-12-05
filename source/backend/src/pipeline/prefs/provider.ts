@@ -94,7 +94,7 @@ export class PreferenceProvider implements ContextProvider, PreferenceSource {
   }
 
   /**
-   * The app's background job (prefs/background.ts): extracts from one message, queued like
+   * The app agent (app.ts): extracts from one message, queued like
    * recordTurn, and returns its events instead of emitting them, so the job decides whether they go
    * under the reply or arrive later. Rejects when the extractor (or the store) fails, so the job can
    * say so; the queue goes on either way.

@@ -1,0 +1,237 @@
+{
+  "_comment": "Clarifying questions (step 4) and pending-request lines (step 3b), user-facing only (never sent to a model). Used by pipeline/harness/clarify.ts. A list means 'alternatives': the first one whose {placeholders} are all filled is used. {slot} placeholders are the user's own values, formatted by code. Every intent and required slot of slot_schemas.json must be covered (tested).",
+
+  "slots": {
+    "amount": {
+      "ask": ["How much {token} should I send?", "How much?"],
+      "need": "how much",
+      "format": "a number, like 0.01",
+      "intents": {
+        "swap_tokens": { "ask": ["How much {from_token} do you want to swap?", "How much do you want to swap?"] },
+        "create_schedule": { "ask": ["How much {token} should each payment be?", "How much should each payment be?"], "need": "how much each payment is" },
+        "set_spending_limit": { "ask": ["What should the limit be, in {token}?", "What should the limit be?"], "need": "the limit" },
+        "grant_token_approval": { "ask": ["How much {token} should it be allowed to spend?", "How much should it be allowed to spend?"], "need": "how much it may spend" }
+      }
+    },
+    "token": {
+      "ask": ["{amount} of which token?", "Which token?"],
+      "need": "which token",
+      "format": "for example ETH or USDC",
+      "intents": {
+        "get_price": { "ask": ["Which token's price do you want?"] },
+        "create_schedule": { "ask": ["{amount} of which token?", "Which token should the payments be in?"] }
+      }
+    },
+    "recipient": {
+      "ask": ["Who should receive it?"],
+      "need": "who to send it to",
+      "format": "a contact name, an ENS name like bob.eth, or a 0x address",
+      "intents": {
+        "create_schedule": { "ask": ["Who should be paid?"], "need": "who to pay" },
+        "transfer_nft": { "need": "who should receive it" }
+      }
+    },
+    "from_token": {
+      "ask": ["Which token do you want to swap from?"],
+      "need": "which token to swap from",
+      "format": "for example USDC"
+    },
+    "to_token": {
+      "ask": ["Which token do you want to receive?"],
+      "need": "which token to swap into",
+      "format": "for example ETH"
+    },
+    "nft": {
+      "ask": ["Which NFT?"],
+      "need": "which NFT",
+      "format": "the collection and the token ID, like #1234"
+    },
+    "start_time|recurrence": {
+      "ask": ["When should it run, and how often?"],
+      "need": "when it should run",
+      "format": "for example 'every Friday' or 'on 1 December at 9am'"
+    },
+    "schedule_ref": {
+      "ask": ["Which scheduled payment do you mean?"],
+      "need": "which scheduled payment",
+      "format": "for example 'my rent payment' or 'the weekly one to Rahul'"
+    },
+    "period": {
+      "ask": ["Per day, per week or per month?"],
+      "need": "per day, week or month",
+      "format": "day, week or month"
+    },
+    "spender": {
+      "ask": ["Which app or address should be allowed to spend it?"],
+      "need": "which app or address may spend it",
+      "format": "an app name, an ENS name or a 0x address"
+    },
+    "target": {
+      "ask": ["What should I revoke?"],
+      "need": "what to revoke",
+      "format": "the app, address or permission"
+    },
+    "action": {
+      "ask": ["Should I add it or remove it?"],
+      "need": "whether to add or remove it",
+      "format": "add or remove"
+    },
+    "address": {
+      "ask": ["Which address?"],
+      "need": "the address",
+      "format": "an ENS name or a 0x address"
+    },
+    "time": {
+      "ask": ["When should I remind you?"],
+      "need": "when to remind you",
+      "format": "for example 'tomorrow at 9am'"
+    },
+    "message": {
+      "ask": ["What should the reminder say?"],
+      "need": "what the reminder should say",
+      "format": "a few words"
+    }
+  },
+
+  "intents": {
+    "send_crypto": {
+      "do": ["send {token}", "send crypto"],
+      "done": ["send", "{amount}", "{token}", "to {recipient}"],
+      "ongoing": ["sending", "{amount}", "{token}", "to {recipient}"],
+      "example": "send 0.01 ETH to bob.eth",
+      "combos": {
+        "amount+token": "How much do you want to send to {recipient}, and in which token? For example: '0.01 ETH'."
+      }
+    },
+    "swap_tokens": {
+      "do": ["swap {from_token}", "swap tokens"],
+      "done": ["swap", "{amount}", "{from_token}", "to {to_token}"],
+      "ongoing": ["swapping", "{amount}", "{from_token}", "to {to_token}"],
+      "example": "swap 50 USDC to ETH",
+      "combos": {
+        "amount+to_token": "Swap how much {from_token}, and into which token? For example: '50 {from_token} to ETH'.",
+        "amount+from_token": "Swap how much of which token into {to_token}? For example: '50 USDC to {to_token}'."
+      }
+    },
+    "transfer_nft": {
+      "do": ["transfer an NFT"],
+      "done": ["transfer", "{nft}", "to {recipient}"],
+      "ongoing": ["transferring", "{nft}", "to {recipient}"],
+      "example": "send my NFT #1234 to bob.eth"
+    },
+    "create_schedule": {
+      "do": ["set up a scheduled payment"],
+      "done": ["pay", "{amount}", "{token}", "to {recipient}", "{recurrence}", "from {start_time}"],
+      "ongoing": ["setting up", "{amount}", "{token}", "to {recipient}", "{recurrence}"],
+      "example": "pay bob.eth 10 USDC every month"
+    },
+    "update_schedule": {
+      "do": ["change a scheduled payment"],
+      "done": ["change", "{schedule_ref}"],
+      "ongoing": ["changing", "{schedule_ref}"],
+      "example": "change my rent payment to 20 USDC"
+    },
+    "pause_schedule": {
+      "do": ["pause a scheduled payment"],
+      "done": ["pause", "{schedule_ref}"],
+      "ongoing": ["pausing", "{schedule_ref}"],
+      "example": "pause my rent payment"
+    },
+    "resume_schedule": {
+      "do": ["resume a scheduled payment"],
+      "done": ["resume", "{schedule_ref}"],
+      "ongoing": ["resuming", "{schedule_ref}"],
+      "example": "resume my rent payment"
+    },
+    "cancel_schedule": {
+      "do": ["cancel a scheduled payment"],
+      "done": ["cancel", "{schedule_ref}"],
+      "ongoing": ["cancelling", "{schedule_ref}"],
+      "example": "cancel my rent payment"
+    },
+    "set_spending_limit": {
+      "do": ["set a spending limit"],
+      "done": ["limit spending to", "{amount}", "{token}", "per {period}"],
+      "ongoing": ["setting a limit of", "{amount}", "{token}", "per {period}"],
+      "example": "limit spending to 0.1 ETH per day"
+    },
+    "grant_token_approval": {
+      "do": ["let an app spend {token}", "let an app spend a token"],
+      "done": ["let", "{spender}", "spend", "{amount}", "{token}"],
+      "ongoing": ["approving", "{amount}", "{token}", "for {spender}"],
+      "example": "let Uniswap spend 100 USDC"
+    },
+    "revoke_permission": {
+      "do": ["revoke a permission"],
+      "done": ["revoke", "{target}"],
+      "ongoing": ["revoking", "{target}"],
+      "example": "revoke Uniswap's USDC approval"
+    },
+    "manage_allowed_destinations": {
+      "do": ["change your allowed addresses"],
+      "done": ["{action}", "{address}"],
+      "ongoing": ["updating your allowed addresses"],
+      "example": "add bob.eth to my allowed addresses"
+    },
+    "manage_beneficiary": {
+      "do": ["set a beneficiary"],
+      "done": ["{action}", "{address}", "as beneficiary"],
+      "ongoing": ["updating your beneficiary"],
+      "example": "make bob.eth my beneficiary"
+    },
+    "get_price": {
+      "do": ["get a price"],
+      "done": ["the price of", "{token}"],
+      "ongoing": ["looking up the price of", "{token}"],
+      "example": "what's the price of ETH?"
+    },
+    "check_tx_status": {
+      "do": ["check a transaction"],
+      "done": ["check", "{tx_hash}"],
+      "ongoing": ["checking your transaction"],
+      "example": "did my last transaction go through?"
+    },
+    "set_reminder": {
+      "do": ["set a reminder"],
+      "done": ["remind you", "{time}", "to {message}"],
+      "ongoing": ["setting a reminder", "{time}"],
+      "example": "remind me tomorrow at 9am to pay rent"
+    },
+    "check_balance": {
+      "do": ["check your balance"],
+      "done": ["check your", "{token}", "balance"],
+      "ongoing": ["checking your", "{token}", "balance"],
+      "example": "what's my ETH balance?"
+    },
+    "view_token_holdings": {
+      "do": ["see your token holdings"],
+      "done": ["show your", "{token}", "holdings"],
+      "ongoing": ["looking at your", "{token}", "holdings"],
+      "example": "which tokens do I hold?"
+    }
+  },
+
+  "phrases": {
+    "understood": "Got it: {done}.",
+    "need_one": "{ask} {format}.",
+    "need_many_fresh": "To {do}, I need {count} things: {needs}.",
+    "need_many_known": "I still need {count} things: {needs}.",
+    "need_item": "{need} ({format})",
+    "conflict": "You mentioned {count} {label}, {list}. Which one did you mean?",
+    "conflict_intents": {
+      "send_crypto": { "amount": "You mentioned {count} amounts, {list}. Which one should I send?", "recipient": "You mentioned {count} recipients, {list}. Which one should I send it to?" },
+      "swap_tokens": { "amount": "You mentioned {count} amounts, {list}. How much should I swap?" },
+      "create_schedule": { "amount": "You mentioned {count} amounts, {list}. How much should each payment be?" }
+    },
+    "ambiguous": "Did you want to {options}?",
+    "ambiguous_fallback": "Could you say that another way?",
+    "ask_again": "I still need {needs}. For example: '{example}'.",
+    "ask_again_choice": "Please pick one: {options}. Or tell me what you'd like to do.",
+    "reminder": "Still {ongoing}: {ask}",
+    "reminder_many": "Still {ongoing}: I need {needs}.",
+    "reminder_fresh": "Still waiting to {do}: {ask}",
+    "reminder_fresh_many": "Still waiting to {do}: I need {needs}.",
+    "reminder_choice": "Still waiting: did you want to {options}?",
+    "numbers": ["zero", "one", "two", "three", "four", "five"]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "note": "docs/account-derivation.md. Public test secrets only (Hardhat/Anvil). Checked by Rust (signing::sign tests) and TypeScript (backend/tests/unit/accountDerivation.test.ts).",
+  "cases": [
+    {
+      "secret": { "phrase": "test test test test test test test test test test test junk" },
+      "main": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "agent": "0xB22b4ccA89521fF56015f9f887A1430C203fA80f",
+      "ledger": "0x53b9628175a98eAc17255286CE75E51Beb575B9a",
+      "gifts": ["0xae7270BaC5aCa67b34Ac484147907bDB8B373E0e", "0xC2bEdA178A96133C77707D9007a4BDff9C6EB00e"]
+    },
+    {
+      "secret": {
+        "privateKey":
+          "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+      },
+      "main": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "agent": "0xe69BBaf9c4eC2299B8101ffd36d46536275F3378",
+      "ledger": "0x66f0763De6EF9f97661Cc17CEEb9434EF7a37ed9",
+      "gifts": ["0xF917E4381e24dd452b7f0107FD2b7ea744fE70C2", "0x4e517B0Ca880FF0421b9f1ebb1241434030f89C3"]
+    }
+  ]
+}

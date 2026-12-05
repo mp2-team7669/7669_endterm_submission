@@ -1,0 +1,39 @@
+[package]
+name = "paws-reminders"
+version = "0.1.0"
+edition = "2024"
+description = "PAWS personal reminders: a local, encrypted, CLI-driven reminder service. No wallet code, no signing, no network."
+publish = false
+
+# A standalone package on purpose: it does NOT depend on the wallet crate (`frontend_lib`), so this
+# binary cannot link signing, the Node bridge, Tor or any network client (tests/boundary.rs checks it).
+
+[[bin]]
+name = "paws-reminders"
+path = "src/main.rs"
+
+[dependencies]
+# Storage: the same stack and versions as the app (frontend/src-tauri/Cargo.toml).
+sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "runtime-tokio"] }
+libsqlite3-sys = { version = "=0.30.1", features = ["bundled-sqlcipher-vendored-openssl"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+# Time: chrono is already in the app's lock (via Tauri); chrono-tz gives the IANA database (DST-correct
+# wall clocks); rrule evaluates RFC 5545 recurrence rules (weekly, monthly, yearly, invalid dates).
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+rrule = "0.14"
+# OS credential store for the database key: macOS Keychain, Windows Credential Manager, Linux Secret Service.
+keyring = "4.2"
+# Desktop notifications without a Tauri window (already in the app's lock via tauri-plugin-notification).
+notify-rust = "4.19"
+# Data directories (already in the app's lock).
+dirs = "7"
+# Random database key (already in the app's lock).
+getrandom = "0.3"
+
+[profile.release]
+opt-level = "s"

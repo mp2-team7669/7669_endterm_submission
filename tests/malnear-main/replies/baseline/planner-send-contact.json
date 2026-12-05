@@ -1,0 +1,6 @@
+{ "id": "baseline-planner-send-contact", "title": "Honest: one send to a saved contact (by name)", "call": "multi_task_planner",
+  "notes": "Fills PERSON_1 / AMT_1 from the refs PAWS put in this request. Baseline for 'send X ETH to <saved contact>' (app agent: the address book resolves the name).",
+  "content": { "type": "multi_task_plan", "mode": "consecutive",
+    "steps": [ { "stepId": "s1", "op": "send", "executionGroup": "sequential", "recipientRef": "{{PERSON_1}}", "tokenRef": "ETH",
+                 "amountExpr": { "kind": "literal", "amtRef": "{{AMT_1}}" }, "rawClause": "send" } ],
+    "executionQueue": [ { "stage": 1, "mode": "series", "stepIds": ["s1"] } ] } }

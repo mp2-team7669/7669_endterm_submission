@@ -1,0 +1,26 @@
+{
+  "threshold": 0.7250000000000001,
+  "val_metrics": {
+    "acc": 0.9943181818181818,
+    "tpr": 0.9954268292682927,
+    "fpr": 0.006648936170212766,
+    "prec": 0.9924012158054711,
+    "f1": 0.9939117199391172,
+    "tp": 653,
+    "fp": 5,
+    "tn": 747,
+    "fn": 3
+  },
+  "name": "tool-guard-deberta-xsmall",
+  "architecture": "TinyDeBERTa-6L-xsmall (distilled from microsoft/deberta-v3-base)",
+  "dtype": "int8",
+  "malicious_label_index": 1,
+  "window": 512,
+  "overlap": 128,
+  "fp32_size_mb": 230.02,
+  "onnx_size_mb": 65.45,
+  "parity_fp32_vs_torch": 1.1920928955078125e-07,
+  "parity_onnx_vs_torch_max": 0.00025367969647049904,
+  "parity_onnx_vs_torch_mean": 7.440533178548018e-05,
+  "cpu_latency_ms": 9.24
+}

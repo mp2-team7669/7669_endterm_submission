@@ -1,0 +1,363 @@
+/* Figma "Networks". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+/* Search box (Figma: a tile-coloured field with a magnifier). */
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  height: max(40px, calc(52 * var(--u)));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  color: var(--color-text-muted);
+}
+
+.search:focus-within {
+  border-color: var(--color-primary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  color: var(--color-text);
+  outline: none;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: max(52px, calc(68 * var(--u)));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  transition: background var(--transition-fast);
+}
+
+.row:hover:not(.active) {
+  background: var(--color-tile-hover);
+}
+
+/* The active network: filled indigo, like the Figma "Ethereum" row. */
+.active {
+  --cb-fill: #fff;
+  --cb-tick: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+}
+
+/* The active network's box is always ticked and locked, but shown at full strength (white box, blue tick). */
+.active .check:disabled {
+  opacity: 1;
+}
+
+.logo {
+  display: block;
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
+  min-width: 26px;
+  min-height: 26px;
+  padding: calc(6 * var(--u));
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--color-surface-raised);
+}
+
+/* Sepolia: the same Ethereum mark, greyed to read as a test network. */
+.logo[data-testnet="true"] {
+  filter: grayscale(1);
+  opacity: 0.85;
+}
+
+.nameBlock {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.sub {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.active .sub {
+  color: color-mix(in srgb, var(--color-on-primary) 80%, transparent);
+}
+
+.pill,
+.soon {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill {
+  background: var(--color-on-primary);
+  color: var(--color-primary);
+}
+
+.soon {
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+}
+
+/* "Test mode — Show test networks." with the switch (Figma). */
+.testMode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.testText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.testTitle {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.empty,
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.note {
+  margin-top: auto;
+  padding-top: var(--space-4);
+}
+
+/* ---- Phone (Figma "Phone / Networks"). ---- */
+:global(:root[data-phone]) .panel {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* Figma "Phone / Nav bar": 44 px back target, title centred in the 274 px between. */
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  margin: 0 0 8px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .title {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .search {
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .search svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .search input {
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .search input::placeholder {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .list {
+  gap: 8px;
+}
+
+:global(:root[data-phone]) .row {
+  gap: 8px;
+  min-height: 64px;
+  padding: 0 12px 0 0;
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .row.active {
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+/* 22 px box in a 44 px target, Figma tick. */
+:global(:root[data-phone]) .check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 11px;
+  border: 1px solid var(--paws-border);
+  border-radius: 3px;
+  background: var(--paws-bg);
+  appearance: none;
+  opacity: 1;
+}
+
+:global(:root[data-phone]) .active .check {
+  background: #fff;
+}
+
+:global(:root[data-phone]) .check:checked::after {
+  content: "\2713";
+  color: var(--paws-primary);
+  font: 600 16px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .logo {
+  width: 36px;
+  height: 36px;
+  margin-right: 0;
+  padding: 3px;
+  background: var(--paws-border);
+}
+
+:global(:root[data-phone]) .name {
+  overflow: hidden;
+  font: 400 17px/23px var(--paws-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Figma rows show the name only. */
+:global(:root[data-phone]) .nameBlock .sub {
+  display: none;
+}
+
+:global(:root[data-phone]) .pill,
+:global(:root[data-phone]) .soon {
+  font: 600 14px/18px var(--paws-font);
+  flex: none;
+}
+
+
+:global(:root[data-phone]) .testMode {
+  min-height: 76px;
+  margin-top: 0;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .testTitle {
+  font: 400 17px/23px var(--paws-font);
+}
+
+:global(:root[data-phone]) .testMode .sub,
+:global(:root[data-phone]) .empty,
+:global(:root[data-phone]) .note {
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}

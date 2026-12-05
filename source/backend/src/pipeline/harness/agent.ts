@@ -1,29 +1,34 @@
 /**
  * The harness pipeline as an agent (docs/tasks/harness-pipeline.md WP2): what the worker hosts.
  * A new entry point next to createAgent(), which stays as it is.
- *
- * In the worker: configureIntent(urlAssetSource("/agent-assets"), { wasmPaths: "/ort/" }) first, then
- * createPipelineAgent({ platform, assets: urlAssetSource("/agent-assets") }). In Node: nodeAssetSource().
  */
 import type { DocumentLifecycle } from "./turnV2";
 import type { ContactCandidate } from "../../contacts/fromChat";
 import type { ContactSignal } from "../prefs/classify";
-import { MemoryContacts, type Contacts } from "../../contacts/types";
 import type { Platform } from "../../platform/types";
-import { HarnessMessage, HarnessResponse, type ContextProvider, type Issue, type LlmStatus, type LlmTransport } from "../../schemas/harness";
-import type { IntentResult } from "../../schemas/intent";
-import { classifyIntent, type AssetSource } from "../intent";
-import { loadPromptLibrary } from "./buildPrompt";
-import { NullContextProvider } from "./context";
-import { NullPreferences, type PreferenceSource } from "./preferences";
-import { SessionStore } from "./session";
+import { HarnessMessage, HarnessResponse, type LlmStatus, type LlmTransport, type TokenRequest } from "../../schemas/harness";
+import type { AssetSource } from "../intent/assets";
 import { DEFAULT_CONFIG, pipelineOptions, switchModes } from "../../security/switches";
 import { cleanMessage } from "../../tools/registry";
 import { logger } from "../../utils/logger";
 import { responses } from "./responses";
 import { platformTransport } from "./transport";
-import { runHarnessTurn, type SafetyWarningInput } from "./turn";
 import { PawsHarnessV2, type TurnTraceStep } from "./turnV2";
+import { checkWholeMessage, type GateCheck } from "./appGate";
+import { hasDeterministicInjection } from "./injection";
+import { parseTokenRequest } from "../prefs/tokens";
+
+/** What `prepare()` loaded: the classifier and tagger are required; the encoder is reported, not required. */
+export interface PrepareReport {
+  /** The classifier and the tagger are loaded. False: nothing is kept, and the next message loads them again. */
+  ok: boolean;
+  /** Monotonic ms the warm-up took (about 0 when everything was already loaded). */
+  ms: number;
+  /** The encoder session exists (some tagger-only paths still use it; the phone build ships without it). */
+  encoder: boolean;
+  /** Why something failed, without any message text. */
+  error?: string;
+}
 
 export interface PipelineAgent {
   /** One message: `{ sessionId, messageId?, text, ctx? }`. Never throws unless aborted via signal. */
@@ -50,71 +55,6 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-export interface PipelineAgentOptions {
-  platform: Platform;
-  /** Where the prompts (assets/prompts) and the intent model are read from. */
-  assets: AssetSource;
-  /** DECISION(contacts-source): an empty in-memory address book until the encrypted store lands. */
-  contacts?: Contacts;
-  /** PLACEHOLDER(context-extractor): NullContextProvider by default. */
-  context?: ContextProvider;
-  /** PLACEHOLDER(preferences-source): NullPreferences by default. */
-  preferences?: PreferenceSource;
-  /** IANA time zone of the user, for schedules. */
-  timezone?: string;
-  /** For tests: replaces Platform.llmRemote. */
-  transport?: LlmTransport;
-  sessions?: SessionStore;
-  /** For tests: the LLM loop's backoff sleep. */
-  sleep?: (ms: number) => Promise<void>;
-  /**
-   * Step 3. Replaces classifyIntent (the app adds session-memory resolution after it:
-   * pipeline/harness/memory/resolve.ts). Unset: classifyIntent, exactly as before.
-   */
-  classify?: (text: string) => Promise<IntentResult>;
-  /**
-   * Step 6: the "earlier in this chat" summary (memory/summary.ts), built by code from fixed phrases
-   * and refs. Unset, or returning null/"": the prompt is exactly as before.
-   */
-  sessionSummary?: (sessionId: string) => Promise<string | null>;
-  /**
-   * Step 5: soft warnings from the user's stricter-only safety settings (pipeline/harness/appSafety.ts),
-   * added after the prechecks. Unset: no extra warnings, exactly as before.
-   */
-  safetyWarnings?: (input: SafetyWarningInput) => Promise<Issue[]>;
-  /**
-   * Steps 1 and 5: the app's background preference job (prefs/background.ts). Awaited before the saved
-   * default account and before the prechecks, so "warn me above 0.005 ETH and send …" and "save
-   * Rahul as 0x… and send him …" see this message's own changes. Unset: nothing awaited, as before.
-   */
-  awaitGlobalWrites?: () => Promise<void>;
-}
-
-export function createPipelineAgent(opts: PipelineAgentOptions): PipelineAgent {
-  const sessions = opts.sessions ?? new SessionStore();
-  const deps = {
-    platform: opts.platform,
-    classify: opts.classify ?? ((text: string) => classifyIntent(text, { assets: opts.assets })),
-    sessions,
-    contacts: opts.contacts ?? new MemoryContacts(),
-    context: opts.context ?? new NullContextProvider(),
-    preferences: opts.preferences ?? new NullPreferences(),
-    prompts: () => loadPromptLibrary(opts.assets),
-    ...(opts.transport ? { transport: opts.transport } : {}),
-    ...(opts.timezone ? { timezone: opts.timezone } : {}),
-    ...(opts.sleep ? { sleep: opts.sleep } : {}),
-    ...(opts.sessionSummary ? { sessionSummary: opts.sessionSummary } : {}),
-    ...(opts.safetyWarnings ? { safetyWarnings: opts.safetyWarnings } : {}),
-    ...(opts.awaitGlobalWrites ? { awaitGlobalWrites: opts.awaitGlobalWrites } : {}),
-  };
-  return {
-    handleMessage: (message) => runHarnessTurn(deps, message),
-    async warm() {
-      return opts.platform.llmRemote ? opts.platform.llmRemote.warm().catch(() => null) : null;
-    },
-  };
-}
-
 /** The fixed "pick an account" reply when a v2 turn has no wallet and account to work on. */
 export function chooseAccountResponse(sessionId: string, messageId: string): HarnessResponse {
   return HarnessResponse.parse({
@@ -139,6 +79,40 @@ export function chooseAccountResponse(sessionId: string, messageId: string): Har
 }
 
 /**
+ * A followed-token request (prefs/tokens.ts) that passed the whole-message checks the app runs before its own token
+ * step (appGate.ts: secret scrub, meta request, Prompt Guard), plus the turn's deterministic injection check.
+ * Anything else, or anything those checks stop, is null and goes to the turn as before (which blocks it there).
+ */
+async function tokenRoute(platform: Platform, text: string): Promise<{ request: TokenRequest; gate: Extract<GateCheck, { ok: true }> } | null> {
+  const request = parseTokenRequest(text);
+  if (!request || hasDeterministicInjection(text)) return null;
+  const gate = await checkWholeMessage(platform, text);
+  return gate.ok ? { request, gate } : null;
+}
+
+/** The reply for a routed token request: the terminal reads storage and asks y/N for a change; no model ran. */
+function tokenResponse(sessionId: string, messageId: string, r: { request: TokenRequest; gate: Extract<GateCheck, { ok: true }> }, ms: number): HarnessResponse {
+  return HarnessResponse.parse({
+    kind: "token",
+    sessionId,
+    messageId,
+    text: responses.tokenRoute,
+    request: r.request,
+    warnings: [],
+    audit: {
+      step: "route",
+      rule: `tokens.${r.request.kind}`,
+      intent: null,
+      stages: r.gate.stages,
+      skippedChecks: [...new Set(r.gate.skipped)],
+      llm: null,
+      config: { switches: switchModes(r.gate.cfg), pipeline: pipelineOptions(r.gate.cfg) },
+      timingsMs: { total: Math.max(0, ms) },
+    },
+  });
+}
+
+/**
  * The trial pipeline (harness_v2) behind the same PipelineAgent interface:
  * used by the app (createAppAgentV2) and `pnpm harness`. Real data through Platform (realData.ts),
  * NEAR over Tor through the sidecar (platformTransport) unless `transport` is given.
@@ -154,14 +128,23 @@ export function createPipelineAgentV2(opts: {
   sessionSaved?: (sessionId: string) => number;
   taggerOnly?: boolean;
   onStage?: (stage: string) => void;
+  onTraceStep?: (step: TurnTraceStep) => void;
   /** Payment links from chat (paymentLinks.ts; reply kind "payment_link"). Unset: the turn is unchanged. */
   paymentLinks?: boolean;
+  /** Gifts from chat (gifts.ts; reply kind "gift"). Unset: the turn is unchanged. */
+  gifts?: boolean;
+  /**
+   * Followed-token requests from chat (prefs/tokens.ts; reply kind "token"), read before the turn as the app does
+   * (app.ts), with or without an account. Unset: every message goes to the turn exactly as before.
+   */
+  tokens?: boolean;
 }): PipelineAgent & {
   reset(sessionId: string): void;
   lastIntent(): { result: unknown; ms: number } | null;
   lastTrace(): TurnTraceStep[];
   takeContactCandidates(): ContactCandidate[];
   documents(): Promise<DocumentLifecycle>;
+  prepare(): Promise<PrepareReport>;
 } {
   const remote = opts.platform.llmRemote;
   const transport: LlmTransport =
@@ -170,6 +153,8 @@ export function createPipelineAgentV2(opts: {
       ? platformTransport(remote)
       : { complete: async () => ({ ok: false, error: { kind: "unavailable", retryable: false, message: "the assistant isn't configured" }, latencyMs: 0 }) });
   let harness: Promise<PawsHarnessV2> | null = null;
+  /** True once a load has finished: a message that waits for the first load reports it (timingsMs.modelLoad). */
+  let loaded = false;
   /** Contacts from the last turn, waiting to become approval cards; nothing is saved until Save. */
   let contactCandidates: ContactCandidate[] = [];
   let lastIntentSnapshot: { result: unknown; ms: number } | null = null;
@@ -182,15 +167,28 @@ export function createPipelineAgentV2(opts: {
       ...(opts.contactSignal ? { contactSignal: opts.contactSignal } : {}),
       ...(opts.sessionSaved ? { sessionSaved: opts.sessionSaved } : {}),
       ...(opts.paymentLinks ? { paymentLinks: true } : {}),
-    }).catch((e) => {
-      harness = null;
-      throw e;
-    }));
+      ...(opts.gifts ? { gifts: true } : {}),
+    }).then(
+      (h) => {
+        loaded = true;
+        return h;
+      },
+      (e: unknown) => {
+        harness = null;
+        throw e;
+      },
+    ));
   return {
     async handleMessage(message: unknown, msgOpts?: { signal?: AbortSignal }) {
       const m = HarnessMessage.safeParse(message);
       const sessionId = m.success ? m.data.sessionId : "invalid";
       const messageId = (m.success ? m.data.messageId : undefined) ?? globalThis.crypto.randomUUID();
+      // Followed tokens need no account, so they are read before the account check (never with an attachment).
+      if (opts.tokens && m.success && !m.data.document) {
+        const t0 = Date.now();
+        const routed = await tokenRoute(opts.platform, m.data.text);
+        if (routed) return tokenResponse(sessionId, messageId, routed, Date.now() - t0);
+      }
       if (!m.success || !m.data.ctx) return chooseAccountResponse(sessionId, messageId);
       lastIntentSnapshot = null;
       lastTraceSteps = [];
@@ -202,7 +200,10 @@ export function createPipelineAgentV2(opts: {
           }
         : transport;
       try {
+        const cold = !loaded;
+        const tLoad = performance.now();
         const h = await (signal ? raceAbort(load(), signal) : load());
+        const modelLoad = Math.round(performance.now() - tLoad);
         if (signal?.aborted) throw new DOMException("Turn aborted", "AbortError");
         const useTaggerOnly = opts.taggerOnly ?? opts.transport === undefined;
         const out = await h.handleTurn(opts.platform, turnTransport, {
@@ -217,6 +218,7 @@ export function createPipelineAgentV2(opts: {
           ...(signal ? { signal } : {}),
           onTraceStep: (step) => {
             lastTraceSteps.push(step);
+            opts.onTraceStep?.(step);
           },
         });
         lastTraceSteps = out.trace ?? lastTraceSteps;
@@ -232,7 +234,10 @@ export function createPipelineAgentV2(opts: {
           ms: out.response.audit.timingsMs.intent ?? 0,
         };
         contactCandidates = h.data.takeCandidates();
-        return out.response;
+        // A cold turn (it waited for the models to load) says how long; warm turns carry no modelLoad.
+        if (!cold) return out.response;
+        const audit = out.response.audit;
+        return { ...out.response, audit: { ...audit, timingsMs: { ...audit.timingsMs, modelLoad } } };
       } catch (e) {
         if (signal?.aborted || (e instanceof Error && e.name === "AbortError")) {
           throw e;
@@ -261,6 +266,26 @@ export function createPipelineAgentV2(opts: {
     },
     async warm() {
       return remote ? remote.warm().catch(() => null) : null;
+    },
+    /**
+     * Loads the local models once, before the first message: the classifier and tagger (the same load a message
+     * would start, so concurrent callers share it), then the encoder. Never throws; a failure keeps nothing.
+     */
+    async prepare(): Promise<PrepareReport> {
+      const t0 = performance.now();
+      const ms = () => Math.round(performance.now() - t0);
+      let h: PawsHarnessV2;
+      try {
+        h = await load();
+      } catch (e) {
+        return { ok: false, ms: ms(), encoder: false, error: e instanceof Error ? cleanMessage(e.message) : "unknown" };
+      }
+      try {
+        await h.warmEncoder();
+        return { ok: true, ms: ms(), encoder: true };
+      } catch (e) {
+        return { ok: true, ms: ms(), encoder: false, error: e instanceof Error ? cleanMessage(e.message) : "unknown" };
+      }
     },
     /** The harness's document lifecycle (spec document-attachments §5), for the app's watchTx outcomes. */
     documents: async () => (await load()).documentLifecycle(),

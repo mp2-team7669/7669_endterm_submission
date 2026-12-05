@@ -1,0 +1,218 @@
+/* Figma "News" column. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-6) var(--space-5) var(--space-4);
+  overflow-y: auto;
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+/* Where the news came from: the source, or the fallback and the sources that didn't answer. */
+.origin {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.headline {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.read {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-accent-orange);
+}
+
+.read:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.read:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+.ask {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-3) 3px var(--space-2);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-primary);
+}
+
+.ask:hover {
+  background: var(--color-tile);
+}
+
+.askIcon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.more {
+  flex: none;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.more:hover {
+  background: var(--color-tile);
+}
+
+/* ---- Phone (Figma "Phone / Markets and news / News"): full-width cards, Read and Ask Mittens as 52 px buttons. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .title {
+  color: var(--paws-text);
+  font: 600 20px/26px var(--paws-font);
+}
+
+:global(:root[data-phone]) .origin,
+:global(:root[data-phone]) .empty {
+  margin: 0;
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .list {
+  gap: 16px;
+}
+
+:global(:root[data-phone]) .card {
+  gap: 12px;
+  padding: 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .meta {
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .headline {
+  color: var(--paws-text);
+  font: 600 16px/23px var(--paws-font);
+}
+
+:global(:root[data-phone]) .actions {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 0;
+}
+
+:global(:root[data-phone]) .read,
+:global(:root[data-phone]) .ask {
+  height: 52px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .read {
+  border: 1px solid var(--paws-border);
+  background: var(--paws-bg);
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .read:disabled {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .read svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+:global(:root[data-phone]) .ask {
+  gap: 8px;
+  border-color: var(--paws-primary);
+  background: var(--paws-bg);
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .more {
+  height: 52px;
+  border-color: var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font: 600 17px/22px var(--paws-font);
+}

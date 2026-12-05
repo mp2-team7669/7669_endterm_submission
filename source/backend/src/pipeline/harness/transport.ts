@@ -22,8 +22,10 @@ export function platformTransport(remote: NonNullable<Platform["llmRemote"]>): L
         const parsed = LlmResponse.safeParse(raw);
         if (parsed.success) return parsed.data;
         return { ok: false, error: { kind: "unavailable", retryable: true, message: "the assistant service gave an unexpected reply" }, latencyMs: 0 };
-      } catch {
-        return { ok: false, error: { kind: "network", retryable: true, message: "the assistant service could not be reached" }, latencyMs: 0 };
+      } catch (e) {
+        // The sidecar's own reason (from our Rust or Node code, never the model's), so a failure says what failed.
+        const reason = e instanceof Error ? e.message.slice(0, 200) : "";
+        return { ok: false, error: { kind: "network", retryable: true, message: `the assistant service could not be reached${reason ? `: ${reason}` : ""}` }, latencyMs: 0 };
       }
     },
   };

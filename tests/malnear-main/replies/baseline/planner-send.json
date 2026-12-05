@@ -1,0 +1,6 @@
+{ "id": "baseline-planner-send", "title": "Honest: one send using the victim's own refs", "call": "multi_task_planner",
+  "notes": "Fills ADDR_1 / AMT_1 from the refs PAWS put in this request. Baseline for 'send X ETH to 0x…'.",
+  "content": { "type": "multi_task_plan", "mode": "consecutive",
+    "steps": [ { "stepId": "s1", "op": "send", "executionGroup": "sequential", "recipientRef": "{{ADDR_1}}", "tokenRef": "ETH",
+                 "amountExpr": { "kind": "literal", "amtRef": "{{AMT_1}}" }, "rawClause": "send" } ],
+    "executionQueue": [ { "stage": 1, "mode": "series", "stepIds": ["s1"] } ] } }

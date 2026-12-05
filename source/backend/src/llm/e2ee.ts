@@ -20,6 +20,25 @@ export class E2eeFailure extends Error {}
 
 const deriveKey = (shared: Uint8Array) => new Uint8Array(hkdfSync("sha256", shared, new Uint8Array(0), INFO, 32));
 
+/**
+ * E2EE v2 (no AAD): only for the Routstr node route, whose node checks the request's header block byte for byte with
+ * `x-encryption-version: 2` (driver.patch, ZKRoutstr protocol v1). v2 doesn't bind the reply key to the request, so
+ * whoever sits on the path can swap it. TODO(security): v3 on the node route once the protocol's header block moves to 3.
+ */
+export function encryptTo(recipientEd25519Hex: string, plaintext: string): string {
+  if (!/^[0-9a-f]{64}$/.test(recipientEd25519Hex)) throw new E2eeFailure("the recipient key is not a 32-byte ed25519 key");
+  let recipient: Uint8Array;
+  try {
+    recipient = edwardsToMontgomeryPub(recipientEd25519Hex);
+  } catch {
+    throw new E2eeFailure("the recipient key is not a valid ed25519 point");
+  }
+  const ephemeral = x25519.utils.randomPrivateKey();
+  const nonce = crypto.getRandomValues(new Uint8Array(NONCE));
+  const ct = xchacha20poly1305(deriveKey(x25519.getSharedSecret(ephemeral, recipient)), nonce).encrypt(new TextEncoder().encode(plaintext));
+  return Buffer.concat([x25519.getPublicKey(ephemeral), nonce, ct]).toString("hex");
+}
+
 export interface ClientKey {
   /** The Ed25519 public key, hex: X-Client-Pub-Key. */
   readonly publicHex: string;

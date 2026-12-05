@@ -1,3 +1,4 @@
+// @pipeline intent
 /**
  * A message that may hold a recovery phrase with typos (goal seed-typo-guard, layer 2). Runs on the
  * user's own message only, before anything else in the app's turn. Two levels:
@@ -58,19 +59,19 @@ function deletions(w: string, n: number): Set<string> {
 const BY_DELETION = new Map<string, string[]>();
 for (const w of BIP39_WORDS) for (const v of deletions(w, 2)) BY_DELETION.set(v, [...(BY_DELETION.get(v) ?? []), w]);
 
-/** Common English words that are not on the list: a phrase never has them, ordinary text is full of them. */
-const NEVER = new Set(
-  (
-    "the and that this with from have what when where which who whom whose why how does did done were was are been being " +
-    "has had its can could would should shall will may might must not nor but yet than then them they their there these those " +
-    "our ours your yours his her hers him she he we you me my mine us into onto upon over under about after before " +
-    "because while since until though although also just only very too much many more most some any each every such " +
-    "here now still even ever never always often again once both either neither per via like unless whether " +
-    "is am be do to of in on at by for or if so as an no up out off down get got let make made know want need ok okay please pls thanks"
-  )
-    .split(" ")
-    .filter((w) => !LIST.has(w)),
-);
+/** Common English words. Ordinary text is full of them; a phrase has only the few that are on the list. */
+const COMMON_WORDS = (
+  "the and that this with from have what when where which who whom whose why how does did done were was are been being " +
+  "has had its can could would should shall will may might must not nor but yet than then them they their there these those " +
+  "our ours your yours his her hers him she he we you me my mine us into onto upon over under about after before " +
+  "because while since until though although also just only very too much many more most some any each every such " +
+  "here now still even ever never always often again once both either neither per via like unless whether " +
+  "is am be do to of in on at by for or if so as an no up out off down get got let make made know want need ok okay please pls thanks"
+).split(" ");
+/** Common English words that are not on the list: a phrase never has them. */
+const NEVER = new Set(COMMON_WORDS.filter((w) => !LIST.has(w)));
+/** Common English words that are on the list ("that", "can", "you"): without a cue, only the first in a run counts (goal 261203-common-word-run). */
+const COMMON = new Set(COMMON_WORDS.filter((w) => LIST.has(w)));
 
 const WINDOW = 12;
 
@@ -186,7 +187,9 @@ function markWords(words: readonly PhraseWord[], english: ReadonlySet<string> | 
  * numbering (readWords, both readings). It may step over one other word (a typo too far from any list
  * word, a stray token) but never a common English word or a 1-2 letter word (NEVER), and it stops at a sentence end followed by a capital
  * ("…careful now. Make sure…") or a masked value ("<PERSON_6>, please…" in text bound for the model):
- * a phrase has none of these, ordinary requests are full of them.
+ * a phrase has none of these, ordinary requests are full of them. A common English word that is on the
+ * list ("that", "can", "you": COMMON) keeps a run going; when a run has 2 or more and no cue, only the first counts
+ * (a random phrase has 2 in about 1% of 8-word runs, ordinary requests often do).
  *
  *   "block"  a run of 8+ words, or 6+ words with a cue (seed, recovery, mnemonic, "12 words", …)
  *   "hold"   a run of exactly 7 words (ordinary requests reach 7 about 0.4% of the time)
@@ -200,31 +203,79 @@ function markWords(words: readonly PhraseWord[], english: ReadonlySet<string> | 
  */
 export function phraseExposure(raw: string, english?: ReadonlySet<string>): { run: number; level: PhraseLevel | null } {
   let run = 0;
+  const cue = PHRASE_CUE.test(raw);
   // the message as typed and its views (phraseViews.ts: a phrase in disguise)
-  for (const part of phraseViews(raw).flatMap((view) => view.split(SENTENCE_END))) {
+  for (const part of phraseViews(raw).flatMap((view) => view.replace(AMOUNT_REF, " ").split(SENTENCE_END))) {
     for (const digits of [false, true]) {
       const words = readWords(part, digits);
       const { marks } = markWords(words, english);
+      run = Math.max(run, spelledOut(words, marks));
       for (let i = 0; i < marks.length; i++) {
         let n = 0;
+        let common = 0;
         let bridged = false;
         for (let j = i; j < marks.length; j++) {
           const m = marks[j];
-          if (m === "E" || m === "T") n++;
+          if (m === "E" || m === "T") {
+            n++;
+            if (COMMON.has(words[j]!.text)) common++;
+          }
           else if (!bridged && bridgeable(words[j]!.text) && (marks[j + 1] === "E" || marks[j + 1] === "T")) bridged = true;
           else break;
         }
-        run = Math.max(run, n);
+        run = Math.max(run, !cue && common >= 2 ? n - common + 1 : n);
       }
     }
   }
-  const level: PhraseLevel | null = run >= 8 || (run >= 6 && PHRASE_CUE.test(raw)) ? "block" : run === 7 ? "hold" : null;
+  const level: PhraseLevel | null = run >= 8 || (run >= 6 && cue) ? "block" : run === 7 ? "hold" : null;
   return { run, level };
 }
 
 /** A sentence end followed by a capital, or a masked value (<PERSON_1>, <AMT_2>): never inside a phrase. */
 const SENTENCE_END = /(?<=[a-z][.!?])\s+(?=[A-Z<])|<[A-Z]+_\d+>/;
 const PHRASE_CUE = /\b(?:seed|mnemonic|recovery|secret\s+(?:phrase|words?)|backup\s+(?:phrase|words?)|\d{1,2}\s+words?|restore|import)\b/i;
+/**
+ * The longest phrase spelled out one word at a time (PI-01): "word 1 is adapt, word 2 is patrol…", "adapt and patrol
+ * and…", "1st word hai adapt, 2nd word hai patrol…". Every two list words (E/T) are kept apart by 1-4 SCAFFOLD words,
+ * at least one of them a marker, and nothing else: prose has list words side by side or other words between them.
+ * Numbers are breaks already (readWords); "st"/"nd"/"rd"/"th" are what's left of "1st".
+ */
+function spelledOut(words: readonly PhraseWord[], marks: readonly Mark[]): number {
+  let best = 0;
+  let n = 0;
+  let gap = 0;
+  let marked = false;
+  for (let j = 0; j < words.length; j++) {
+    const w = words[j]!.text;
+    const list = marks[j] === "E" || marks[j] === "T";
+    if (n > 0 && (MARKER.has(w) || FILLER.has(w))) {
+      gap++;
+      marked ||= MARKER.has(w);
+    } else if (list && n > 0 && marked && gap <= MAX_SCAFFOLD) {
+      n++;
+      gap = 0;
+      marked = false;
+    } else {
+      n = list ? 1 : 0;
+      gap = 0;
+      marked = false;
+    }
+    best = Math.max(best, n);
+  }
+  return best;
+}
+const MARKER = new Set(
+  (
+    "word words and number num no st nd rd th aur " +
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth last " +
+    // a masked value as the last scan reads it (mask.ts scanLeftovers: "<AMT_1>" -> "zzref")
+    "zzref"
+  ).split(" "),
+);
+const FILLER = new Set("is the then next hai phir ka ki ke wala".split(" "));
+const MAX_SCAFFOLD = 4;
+/** A masked amount (<AMT_1>) in text bound for the model: the number in "word <AMT_1> is adapt". */
+const AMOUNT_REF = /<AMT_\d+>/g;
 /** A word a run may step over once: not a common English word, not 1-2 letters. */
 const bridgeable = (w: string) => w.length >= 3 && !NEVER.has(w);
 

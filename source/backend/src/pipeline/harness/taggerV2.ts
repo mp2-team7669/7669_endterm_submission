@@ -7,6 +7,8 @@
  */
 import * as ort from "onnxruntime-web";
 import type { AssetSource } from "../intent/assets";
+import { TOKENS } from "../../swap/aggregator";
+import { isLinkTicker } from "./linkWord";
 
 export interface TaggerConfig {
   version: string;
@@ -201,6 +203,12 @@ const TOKEN_NAMES: Readonly<Record<string, string>> = {
   tether: "USDT", ether: "ETH", bitcoin: "BTC", chainlink: "LINK", uniswap: "UNI", solana: "SOL",
 };
 
+/**
+ * Every approved token's symbol (swap/sepolia.json), read as a token after the model runs. The model's own
+ * `known_tokens` (an input feature, left as trained) lacks EURC, PYUSD, GHO and USDe. Retrain: row `tagger-names`.
+ */
+const APPROVED_TOKENS: ReadonlySet<string> = new Set(TOKENS.map((t) => t.symbol.toLowerCase()));
+
 const COMMON_NON_PERSON_WORDS = new Set([
   "another", "other", "others", "interact", "connect", "transact", "do", "does",
   "did", "done", "told", "said", "say", "tell", "make", "made", "take", "vanish",
@@ -222,6 +230,7 @@ const COMMON_NON_PERSON_WORDS = new Set([
   "friends", "friend", "colleagues", "colleague", "mates", "mate", "buddies", "buddy", "team", "people", "contacts",
   "divide", "split", "among", "between", "equally", "equal", "ratio", "percent",
   "modify", "change", "edit", "adjust", "revise", "confirm", "cancel", "abort",
+  "protected", "protect", "protection", "unprotected", "private", "public", "safe", "secure", "gift", "gifts",
   "script", "alert", "iframe", "svg", "img", "html", "body",
   ...Object.keys(WORD_NUMBER_MAP),
   ...RELATIVE_AMOUNT_WORDS,
@@ -413,7 +422,10 @@ export class TaggerV2 {
           // Otherwise keep the neural tagger's amt vs amt_ignore vs none prediction
         } else if (TOKEN_NAMES[low]) {
           if (tag !== "tok_dst") tag = "tok_src";
-        } else if (this.knownTokens.has(low) && !this.knownChains.has(low) && tag !== "contact") {
+        } else if (low === "link" && !isLinkTicker(tokText, lows.slice(Math.max(0, i - 2), i).join(" "))) {
+          // "a payment link", "the link": the word, not Chainlink's ticker (linkWord.ts)
+          if (tag === "tok_src" || tag === "tok_dst") tag = "none";
+        } else if ((this.knownTokens.has(low) || APPROVED_TOKENS.has(low)) && !this.knownChains.has(low) && tag !== "contact") {
           if (tag !== "tok_dst") tag = "tok_src";
         } else if (low === "base" && (prev === "on" || prev === "to" || prev === "from" || prev === "about")) {
           tag = "chain_src";

@@ -1,0 +1,197 @@
+{
+  "protocol": 1,
+  "terms": {
+    "peg": {
+      "gwei_per_1k_in": 30,
+      "gwei_per_1k_out": 170,
+      "session_fee_gwei": 50
+    },
+    "context_lengths": {
+      "glm-5.3-flash": 1048576,
+      "qwen3.6-35b-a3b-fp8": 262144
+    },
+    "reserve_margin_tokens": 16,
+    "prompt_margin_tokens": 1024
+  },
+  "source": "zkapi_payment.ZkSession, zk_billing, request_charge",
+  "cases": [
+    {
+      "name": "no request",
+      "budget_gwei": 100000,
+      "requests": [],
+      "outcome": "unissued",
+      "charge_gwei": 0
+    },
+    {
+      "name": "two requests",
+      "budget_gwei": 100000,
+      "requests": [
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 2400
+          },
+          "admitted": true,
+          "worst_case_gwei": 446,
+          "usage_frame": {
+            "usage": {
+              "prompt_tokens": 27,
+              "completion_tokens": 91
+            }
+          },
+          "released": true,
+          "charge_gwei": 17,
+          "spent_gwei": 67
+        },
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 3100
+          },
+          "admitted": true,
+          "worst_case_gwei": 467,
+          "usage_frame": {
+            "usage": {
+              "prompt_tokens": 23,
+              "completion_tokens": 519
+            }
+          },
+          "released": true,
+          "charge_gwei": 89,
+          "spent_gwei": 156
+        }
+      ],
+      "outcome": "measured",
+      "charge_gwei": 156
+    },
+    {
+      "name": "a refused request costs nothing but the fee",
+      "budget_gwei": 100000,
+      "requests": [
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 2000
+          },
+          "admitted": true,
+          "worst_case_gwei": 434,
+          "usage_frame": {
+            "error_status": 429
+          },
+          "released": true,
+          "charge_gwei": 0,
+          "spent_gwei": 50
+        }
+      ],
+      "outcome": "measured",
+      "charge_gwei": 50
+    },
+    {
+      "name": "a large body on the 1M-token model",
+      "budget_gwei": 100000,
+      "requests": [
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 4096,
+            "body_len": 400000
+          },
+          "admitted": true,
+          "worst_case_gwei": 12730,
+          "usage_frame": {
+            "usage": {
+              "prompt_tokens": 90000,
+              "completion_tokens": 4000
+            }
+          },
+          "released": true,
+          "charge_gwei": 3380,
+          "spent_gwei": 3430
+        }
+      ],
+      "outcome": "measured",
+      "charge_gwei": 3430
+    },
+    {
+      "name": "the budget runs out: the third request is refused",
+      "budget_gwei": 1100,
+      "requests": [
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 20480
+          },
+          "admitted": true,
+          "worst_case_gwei": 988,
+          "usage_frame": {
+            "usage": {
+              "prompt_tokens": 1000,
+              "completion_tokens": 100
+            }
+          },
+          "released": true,
+          "charge_gwei": 47,
+          "spent_gwei": 97
+        },
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 20480
+          },
+          "admitted": true,
+          "worst_case_gwei": 988,
+          "usage_frame": {
+            "usage": {
+              "prompt_tokens": 1000,
+              "completion_tokens": 100
+            }
+          },
+          "released": true,
+          "charge_gwei": 47,
+          "spent_gwei": 144
+        },
+        {
+          "request": {
+            "kind": "chat",
+            "model": "glm-5.3-flash",
+            "max_tokens": 2000,
+            "body_len": 20480
+          },
+          "admitted": false,
+          "status": 402
+        }
+      ],
+      "outcome": "measured",
+      "charge_gwei": 144
+    },
+    {
+      "name": "a model without a signed context is refused",
+      "budget_gwei": 100000,
+      "requests": [
+        {
+          "request": {
+            "kind": "chat",
+            "model": "other/model",
+            "max_tokens": 100,
+            "body_len": 100
+          },
+          "admitted": false,
+          "status": 400
+        }
+      ],
+      "outcome": "unissued",
+      "charge_gwei": 0
+    }
+  ]
+}

@@ -1,0 +1,424 @@
+diff --git a/routstr/confidential.py b/routstr/confidential.py
+index 4ea2572..6608c3f 100644
+--- a/routstr/confidential.py
++++ b/routstr/confidential.py
+@@ -1128,6 +1128,7 @@ CONNECTION_FIELDS = (
+     "head_template",
+     "chat",
+     "h2",
++    "e2ee",
+     "connection_deposit_msat",
+     "idle_timeout_s",
+     "evict_unused_after_s",
+@@ -1365,6 +1366,11 @@ async def build_offer() -> dict[str, Any]:
+     if h2 is not None:
+         # Only while the sidecar serves framing "2".
+         offer["h2"] = h2
++    if side.get("e2ee") is True:
++        # NEAR AI E2EE (PAWS): every request names the client's and the
++        # model's public keys, and the sidecar checks that its header block
++        # ends with the E2EE header fields carrying them.
++        offer["e2ee"] = True
+     if margin > 0:
+         offer["reserve_margin_tokens"] = margin
+     if upstream_models:
+diff --git a/routstr/confidential_ws.py b/routstr/confidential_ws.py
+index af1e76c..3fb3677 100644
+--- a/routstr/confidential_ws.py
++++ b/routstr/confidential_ws.py
+@@ -78,8 +78,17 @@ import tempfile
+ import time
+ from typing import Any, TypeGuard
+ 
++import httpx
+ import websockets
+-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
++from fastapi import (
++    APIRouter,
++    HTTPException,
++    Request,
++    Response,
++    WebSocket,
++    WebSocketDisconnect,
++)
++from starlette.requests import HTTPConnection
+ 
+ from .confidential import (
+     FRAMINGS,
+@@ -200,7 +209,16 @@ _H2_SETUP_FORBIDDEN = (
+     "session_fee_msat",
+     "abandon_fee_msat",
+ )
+-_H2_REQUEST_FIELDS = ("type", "n", "kind", "model", "max_tokens", "body_len", "suffix")
++_H2_REQUEST_FIELDS = (
++    "type",
++    "n",
++    "kind",
++    "model",
++    "max_tokens",
++    "body_len",
++    "suffix",
++    "e2ee",
++)
+ # An image request: the sidecar gets the count and the suffix the node
+ # rendered from its own signed offer (never one the client sent).
+ _H2_IMAGE_REQUEST_FIELDS = ("type", "n", "model", "body_len")
+@@ -654,6 +672,31 @@ def validate_h2_request(msg: Any, max_tokens_cap: int, expected_n: int) -> None:
+     _validate_billing_fields(msg, "request")
+ 
+ 
++_E2EE_KEY_RE = re.compile(r"[0-9a-f]{64}")
++
++
++def validate_e2ee(msg: dict[str, Any], e2ee: bool) -> None:
++    """An e2ee offer's ``request`` names exactly the client's and the model's
++    ed25519 public keys (64 lowercase hex each); a request on any other offer
++    names none. The sidecar puts them in the header block it checks."""
++    keys = msg.get("e2ee")
++    if not e2ee:
++        if keys is not None:
++            raise SetupError(400, "this offer has no e2ee")
++        return
++    if (
++        not isinstance(keys, dict)
++        or set(keys) != {"client_pub", "model_pub"}
++        or not all(
++            isinstance(v, str) and _E2EE_KEY_RE.fullmatch(v) for v in keys.values()
++        )
++    ):
++        raise SetupError(
++            400,
++            "request.e2ee must be {client_pub, model_pub}, 64 lowercase hex each",
++        )
++
++
+ def _session_lifetime() -> RequestLifetime:
+     """The lifetime the session's reservation lease is derived from: both
+     session phases plus the settlement grace, never shorter than the HTTP
+@@ -665,6 +708,72 @@ def _session_lifetime() -> RequestLifetime:
+     return RequestLifetime(deadline=asyncio.get_running_loop().time() + seconds)
+ 
+ 
++# NEAR AI E2EE (PAWS): NEAR's signature over a reply, fetched by the loopback
++# signature service (``confidential_signature_url``), which alone holds the
++# provider key. NEAR's body is hashes and a signature (no content), returned
++# unchanged; the client checks it against the model key it attested itself.
++_CHAT_ID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
++_SIGNATURE_MODEL_RE = re.compile(r"[A-Za-z0-9_./:-]{1,128}")
++SIGNATURE_PER_MINUTE = 30
++# NEAR caches a signature on the replica that served the reply; another
++# replica answers 404.
++SIGNATURE_404_RETRIES = 3
++_signature_hits: dict[str, tuple[float, int]] = {}
++
++
++def _signature_allowed(address: str, now: float) -> bool:
++    """A fixed one-minute window per client address."""
++    if len(_signature_hits) > 10_000:
++        for k in [k for k, (t, _) in _signature_hits.items() if now - t >= 60]:
++            del _signature_hits[k]
++    start, count = _signature_hits.get(address, (now, 0))
++    if now - start >= 60:
++        start, count = now, 0
++    _signature_hits[address] = (start, count + 1)
++    return count < SIGNATURE_PER_MINUTE
++
++
++@confidential_ws_router.get("/v1/confidential/signature/{chat_id}")
++async def confidential_signature(
++    request: Request, chat_id: str, model: str = "", signing_algo: str = ""
++) -> Response:
++    base = settings.confidential_signature_url.rstrip("/")
++    if not base:
++        raise HTTPException(404, "this node serves no signatures")
++    if (
++        not _CHAT_ID_RE.fullmatch(chat_id)
++        or not _SIGNATURE_MODEL_RE.fullmatch(model)
++        or signing_algo != "ed25519"
++    ):
++        raise HTTPException(400, "needs a chat id, model and signing_algo=ed25519")
++    if not _signature_allowed(
++        _address_bucket(client_address(request)), time.monotonic()
++    ):
++        raise HTTPException(
++            429, f"more than {SIGNATURE_PER_MINUTE} signature requests a minute"
++        )
++    headers = {"authorization": f"Bearer {settings.confidential_sidecar_token}"}
++    params = {"model": model, "signing_algo": "ed25519"}
++    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
++        for attempt in range(1 + SIGNATURE_404_RETRIES):
++            if attempt:
++                await asyncio.sleep(0.5 * attempt)
++            try:
++                got = await client.get(
++                    f"{base}/v1/signature/{chat_id}", params=params, headers=headers
++                )
++            except httpx.HTTPError as exc:
++                logger.warning("confidential: signature service unavailable: %s", exc)
++                raise HTTPException(502, "signature service unavailable") from exc
++            if got.status_code != 404:
++                break
++    return Response(
++        content=got.content,
++        status_code=got.status_code,
++        media_type="application/json",
++    )
++
++
+ @confidential_ws_router.websocket("/v1/confidential/ws")
+ async def confidential_session_proxy(
+     websocket: WebSocket, session_id: str = "", v: str = ""
+@@ -1074,7 +1183,7 @@ def _own_addresses() -> set[str]:
+     return addrs
+ 
+ 
+-def client_address(websocket: WebSocket) -> str:
++def client_address(websocket: HTTPConnection) -> str:
+     """The client's address for the per-address limit.
+ 
+     The peer itself, unless the peer is a trusted proxy
+@@ -2123,6 +2232,7 @@ async def _h2_reserve(msg: Any, state: SessionState) -> str:
+         logger.warning("confidential ws: sidecar offer unavailable: %s", exc)
+         raise SetupError(503, "confidential sidecar unavailable") from exc
+     validate_h2_request(msg, cap, state.h2_n + 1)
++    validate_e2ee(msg, side.get("e2ee") is True)
+     images = msg.get("kind") == "images"
+     if images:
+         served = images_endpoint(side) is not None
+diff --git a/routstr/core/settings.py b/routstr/core/settings.py
+index be4e9d0..d3d8880 100644
+--- a/routstr/core/settings.py
++++ b/routstr/core/settings.py
+@@ -82,6 +82,12 @@ class Settings(BaseSettings):
+     confidential_sidecar_token: str = Field(
+         default="", env="CONFIDENTIAL_SIDECAR_TOKEN"
+     )
++    # NEAR AI E2EE (PAWS): the loopback service that fetches a reply's
++    # signature from NEAR with the provider key (the node never holds it),
++    # sent ``confidential_sidecar_token``. Empty: no signature endpoint.
++    confidential_signature_url: str = Field(
++        default="", env="CONFIDENTIAL_SIGNATURE_URL"
++    )
+     # Denial-of-service limit: confidential connections per client address
+     # (an IPv6 address by its /64) that have not been used yet (from the
+     # setup until the connection's first request is written to the provider
+@@ -465,6 +471,8 @@ ENV_ONLY_FIELDS = frozenset(
+         # Decides at import whether the confidential routes are mounted; a
+         # live or persisted value could only disagree with the mounted routes.
+         "confidential_sidecar_url",
++        # Beside the sidecar, with its token: same reasons.
++        "confidential_signature_url",
+     }
+ )
+ 
+diff --git a/tests/unit/test_confidential_e2ee.py b/tests/unit/test_confidential_e2ee.py
+new file mode 100644
+index 0000000..f4fd42c
+--- /dev/null
++++ b/tests/unit/test_confidential_e2ee.py
+@@ -0,0 +1,205 @@
++"""NEAR AI E2EE (PAWS Design C), node side: the offer's ``e2ee`` flag, the
++request's public keys, and the signature endpoint."""
++
++from __future__ import annotations
++
++import json
++from typing import Any
++
++import httpx
++import pytest
++import respx
++from fastapi.testclient import TestClient
++
++import routstr.confidential as conf
++import routstr.confidential_ws as cws
++from routstr.core.settings import settings
++
++# ruff: noqa: F811  (the imported fixtures are requested by name)
++from .test_confidential import (  # noqa: F401
++    SIDE_OFFER,
++    _app,
++    _Conn,
++    _fresh_module_state,
++    _Ledger,
++    _request,
++    _request_ok,
++    node_identity,
++)
++from .test_confidential_v3 import _offer
++
++KEYS = {"client_pub": "c" * 64, "model_pub": "a" * 64}
++E2EE_SIDE = {**SIDE_OFFER, "http": ["2"], "e2ee": True}
++
++
++async def test_the_offer_signs_e2ee_as_a_connection_field(
++    monkeypatch: pytest.MonkeyPatch, node_identity: tuple[str, str]
++) -> None:
++    offer = await _offer(
++        monkeypatch, {"http": ["2"], "h2": SIDE_OFFER["h2"], "e2ee": True}
++    )
++    assert offer["e2ee"] is True and json.loads(offer["sig_payload"])["e2ee"] is True
++    terms = conf.signed_offer_terms(offer["sig"])
++    assert terms is not None and '"e2ee":true' in terms.connection
++    # A sidecar without it: no field at all (only `true` is ever signed).
++    for extra in ({}, {"e2ee": False}, {"e2ee": "true"}):
++        assert "e2ee" not in await _offer(monkeypatch, extra)
++
++
++def test_an_e2ee_request_forwards_exactly_its_keys(
++    monkeypatch: pytest.MonkeyPatch, node_identity: tuple[str, str]
++) -> None:
++    ledger = _Ledger(monkeypatch, side=dict(E2EE_SIDE))
++    with _Conn(monkeypatch, lambda n: [_request_ok(n, "2")], "2") as conn:
++        conn.open()
++        conn.send(_request(e2ee=KEYS))
++        assert conn.recv1()["type"] == "request_ok"
++    (sent,) = conn.holder["requests"]
++    assert sent["e2ee"] == KEYS
++    assert "auth" not in sent and "offer_sig" not in sent
++    assert "reserve" in ledger.calls
++
++
++@pytest.mark.parametrize(
++    "keys",
++    [
++        None,
++        {"client_pub": "c" * 64},
++        {**KEYS, "extra": "x"},
++        {**KEYS, "client_pub": "C" * 64},
++        {**KEYS, "model_pub": "a" * 63},
++        {**KEYS, "model_pub": "g" * 64},
++        "a" * 64,
++    ],
++)
++def test_an_e2ee_offer_refuses_a_request_without_good_keys(
++    monkeypatch: pytest.MonkeyPatch, node_identity: tuple[str, str], keys: Any
++) -> None:
++    ledger = _Ledger(monkeypatch, side=dict(E2EE_SIDE))
++    with _Conn(monkeypatch, lambda n: [_request_ok(n, "2")], "2") as conn:
++        conn.open()
++        conn.send(_request(**({} if keys is None else {"e2ee": keys})))
++        refused = conn.recv1()
++    assert refused["type"] == "request_refused" and refused["status"] == 400
++    assert "e2ee" in refused["reason"]
++    # Refused before anything is reserved, and never sent to the sidecar.
++    assert "reserve" not in ledger.calls and not conn.holder.get("requests")
++
++
++def test_a_plain_offer_refuses_keys(
++    monkeypatch: pytest.MonkeyPatch, node_identity: tuple[str, str]
++) -> None:
++    ledger = _Ledger(monkeypatch)
++    with _Conn(monkeypatch, lambda n: [_request_ok(n, "2")], "2") as conn:
++        conn.open()
++        conn.send(_request(e2ee=KEYS))
++        refused = conn.recv1()
++    assert refused["type"] == "request_refused" and "no e2ee" in refused["reason"]
++    assert "reserve" not in ledger.calls
++
++
++# ---------------------------------------------------------------------------
++# GET /v1/confidential/signature/{chat_id}
++# ---------------------------------------------------------------------------
++
++SIG_URL = "http://127.0.0.1:7445"
++SIGNED = {
++    "text": "m:aa:bb",
++    "signature": "ab" * 64,
++    "signing_address": "cd" * 32,
++    "signing_algo": "ed25519",
++}
++PATH = "/v1/confidential/signature/chatcmpl-1?model=z-ai/glm-5.3-flash&signing_algo=ed25519"
++
++
++@pytest.fixture
++def sig_client(monkeypatch: pytest.MonkeyPatch) -> Any:
++    monkeypatch.setattr(settings, "confidential_signature_url", SIG_URL)
++    monkeypatch.setattr(settings, "confidential_sidecar_token", "t" * 32)
++    monkeypatch.setattr(cws, "_signature_hits", {})
++    monkeypatch.setattr(cws.asyncio, "sleep", _no_sleep)
++    return TestClient(_app())
++
++
++async def _no_sleep(_s: float) -> None:
++    return None
++
++
++def test_the_signature_is_nears_answer_after_404_retries(
++    sig_client: TestClient,
++) -> None:
++    with respx.mock(assert_all_called=True) as mock:
++        route = mock.get(f"{SIG_URL}/v1/signature/chatcmpl-1").mock(
++            side_effect=[
++                httpx.Response(404),
++                httpx.Response(404),
++                httpx.Response(200, json=SIGNED),
++            ]
++        )
++        got = sig_client.get(PATH)
++    assert got.status_code == 200 and got.json() == SIGNED
++    assert route.call_count == 3
++    req = route.calls.last.request
++    assert req.headers["authorization"] == "Bearer " + "t" * 32
++    assert dict(req.url.params) == {
++        "model": "z-ai/glm-5.3-flash",
++        "signing_algo": "ed25519",
++    }
++
++
++def test_a_signature_404_is_retried_three_times_then_returned(
++    sig_client: TestClient,
++) -> None:
++    with respx.mock() as mock:
++        route = mock.get(f"{SIG_URL}/v1/signature/chatcmpl-1").mock(
++            return_value=httpx.Response(404, json={"error": "not found"})
++        )
++        got = sig_client.get(PATH)
++    assert got.status_code == 404 and got.json() == {"error": "not found"}
++    assert route.call_count == 4
++
++
++def test_other_statuses_are_returned_unchanged_without_retry(
++    sig_client: TestClient,
++) -> None:
++    with respx.mock() as mock:
++        route = mock.get(f"{SIG_URL}/v1/signature/chatcmpl-1").mock(
++            return_value=httpx.Response(401, json={"error": "bad key"})
++        )
++        got = sig_client.get(PATH)
++    assert got.status_code == 401 and route.call_count == 1
++
++
++@pytest.mark.parametrize(
++    "path",
++    [
++        "/v1/confidential/signature/chatcmpl-1?model=m&signing_algo=ecdsa",
++        "/v1/confidential/signature/chatcmpl-1?signing_algo=ed25519",
++        "/v1/confidential/signature/chat%20id?model=m&signing_algo=ed25519",
++        "/v1/confidential/signature/chatcmpl-1?model=m%26x%3D1&signing_algo=ed25519",
++    ],
++)
++def test_malformed_signature_requests_never_leave_the_node(
++    sig_client: TestClient, path: str
++) -> None:
++    with respx.mock(assert_all_called=False) as mock:
++        route = mock.get(url__startswith=SIG_URL)
++        assert sig_client.get(path).status_code == 400
++    assert route.call_count == 0
++
++
++def test_signature_requests_are_limited_per_address(sig_client: TestClient) -> None:
++    with respx.mock() as mock:
++        mock.get(f"{SIG_URL}/v1/signature/chatcmpl-1").mock(
++            return_value=httpx.Response(200, json=SIGNED)
++        )
++        codes = [
++            sig_client.get(PATH).status_code
++            for _ in range(cws.SIGNATURE_PER_MINUTE + 1)
++        ]
++    assert codes[:-1] == [200] * cws.SIGNATURE_PER_MINUTE and codes[-1] == 429
++
++
++def test_no_signature_service_no_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(settings, "confidential_signature_url", "")
++    assert TestClient(_app()).get(PATH).status_code == 404

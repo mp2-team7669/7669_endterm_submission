@@ -1,81 +1,54 @@
 /**
- * The pipeline agent as the desktop app hosts it (docs/tasks/app-wiring-and-memory.md, Phase 1).
- * The agent worker (frontend/src/workers/agent.worker.ts) is a thin Comlink shell around this, so the
- * wiring is tested in Node with the mock platform (tests/pipeline/appAgent.test.ts).
- *
- * What it adds around createPipelineAgent (which it calls, unchanged):
- *   - A background preference job per message (prefs/background.ts; docs/tasks/pipeline-improvements.md
- *     Part A), started when the message arrives and run in parallel with the turn: its own checks,
- *     then safety settings (appSafety.ts, stricter only), contacts from chat (appContacts.ts) and the
- *     preference extractor (PreferenceProvider over Platform.preferences, whose extractor runs in its
- *     own worker). The turn runs on the message with those clauses removed (prefs/clauses.ts) and
- *     waits for the job's saves only where it reads them (the optional `awaitGlobalWrites` hook, and
- *     before session memory loads when the message saves a contact). The job's lines go under the
- *     reply when ready, or arrive later as a `notice` / late `saved` event. A message that is only
- *     preference clauses gets their lines as the reply (no model; a pending request is left alone).
- *   - One Prompt Guard call per message, on the message as typed: the turn and the job share it.
- *   - DbContacts: the encrypted address book (Platform.contacts). Locked → empty, and the turn's
- *     skippedChecks says "Address book is locked".
- *   - Preference events (no cards yet): a display-currency save becomes a fixed line under the reply.
- *     Questions ("Make account 0x12…34 your default?") are NOT shown: PLACEHOLDER(pref-cards). They
- *     stay in the provider and are dropped by newChat(). A draft whose recipient was added from chat
- *     and not confirmed carries `recipientOrigin` for the review card.
- *   - Session memory (Phase 3, appMemory.ts): references like "send her 5$" resolve from what the
- *     user said earlier in this chat (rule A), through the pipeline's optional `classify` and
- *     `sessionSummary` hooks. The reply and the card mark such values "(from your earlier message)",
- *     and a disagreement with the address book is shown (`collision`).
- *   - Safety warnings through the optional `safetyWarnings` hook; `fullAddress` tells the review card
- *     to show addresses in full.
- *   - One turn at a time; one job at a time, in message order.
+ * The pipeline agent as the desktop app hosts it: createAppAgentV2 (harness v2, turnV2.ts), with the app's
+ * own steps around the turn. The agent worker (frontend/src/workers/agent.worker.ts) is a thin Comlink
+ * shell around this, so the wiring is tested in Node with the mock platform (tests/pipeline/app*.test.ts).
+ * Preference questions are not shown yet: PLACEHOLDER(pref-cards). The v1 app agent (createAppAgent) was
+ * removed (goal 261203-remove-v1).
  *
  * Nothing here signs, broadcasts or reaches a model: signing stays in the UI (features/actions).
  */
 import { z } from "zod";
-import { DbContacts } from "../../contacts/db";
 import { contactLines, recipientOrigin, type RecipientOrigin } from "../../contacts/fromChat";
 import { PendingCards, PendingContacts, type PendingContact } from "../../contacts/pending";
 import type { Platform } from "../../platform/types";
 import { HarnessResponse, type HarnessContext, type LlmStatus, type LlmTransport } from "../../schemas/harness";
-import type { GuardResult } from "../../security/promptGuard";
 import { DEFAULT_CONFIG, pipelineOptions, switchModes } from "../../security/switches";
-import { classifyIntent, scrubSecrets, type AssetSource } from "../intent";
+import { onceJson, scrubSecrets, type AssetSource } from "../intent";
 import { englishWords, likelyPhraseLevel, phraseExposure, type PhraseLevel } from "../intent/likelyPhrase";
 import { glueDictionary, splitGlued } from "../intent/glued";
-import { PreferenceJobs, type JobWrites, type PreferenceJob } from "../prefs/background";
-import { hasClauses } from "../prefs/clauses";
-import { svmContactClause } from "../prefs/contactDetect";
 import type { PrefSuggestion } from "../prefs/analyze";
 import type { Extractor } from "../prefs/extractor";
 import { PreferenceProvider, type PrefEvent } from "../prefs/provider";
-import { createPipelineAgent, createPipelineAgentV2 } from "./agent";
+import { createPipelineAgentV2, type PrepareReport } from "./agent";
 import type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep } from "./turnV2";
 import type { PaymentOutcome } from "../documents/store";
 export type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep };
-import { checkWholeMessage, GATE_MAX_CHARS } from "./appGate";
+import { checkWholeMessage, GATE_MAX_CHARS, type GateCheck } from "./appGate";
 import { ALERT_RULE, alertReply, confirmAlertCard, alertLines, type AlertCardAction } from "./appAlerts";
+import { answerSpending, readSpendingQuestion, SPEND_RULE } from "./appSpending";
+import { asksRepeat, REPEAT_RULE, resolveRepeat } from "./appRepeat";
+import { toActivity, toPayments } from "./trackedHistory";
+import { SEPOLIA } from "../../chain";
+import { TOKEN_RULE, tokenLines, tokenReply, confirmTokenCard, type TokenCardAction } from "./appTokens";
+import { hasDeterministicInjection } from "./injection";
+import { parseTokenRequest } from "../prefs/tokens";
 import { answerPnl, isPnlQuestion, PNL_RULE } from "./appPnl";
 import { readReminder, REMINDER_RULE, saveReminder } from "./appReminders";
 import { wantsPaymentLink } from "./paymentLinks";
 import { readAlert } from "../prefs/alerts";
-import { AppMemory, type Collision, type MemoryValue } from "./appMemory";
 import { saveContact } from "./appContacts";
-import { applySafetyStatements, confirmSafetyChange, createSafetyWarnings, displaySettings, safetyLines, settingsText, type SafetyChange } from "./appSafety";
+import { applySafetyStatements, confirmSafetyChange, displaySettings, safetyLines, settingsText, type SafetyChange } from "./appSafety";
 import { ASKS_QUESTION, asksForSettings, LOOSEN_CUE, MAY_LOOSEN, modelLoosening, parseSafetyStatements } from "../prefs/safety";
 import { limitLines, limitRequest, walletLimitEth, withWalletLimit, type LimitChange } from "./appLimit";
 import { asksForLimit, parseLimitRequest } from "../prefs/spendingLimit";
-import { isMetaRequest } from "./metaRequests";
 import { defaultAccountContext } from "./preferences";
 import { responses } from "./responses";
-import { SessionStore } from "./session";
+import { TurnReads } from "./turnReads";
 
-/** How long the turn waits for its message's own safety-setting and contact saves (Part A, point 6). */
-export const WRITES_WAIT_MS = 2_000;
-/** A message that is only preference clauses waits this long for its job: the lines are the reply. */
-export const ONLY_CLAUSES_WAIT_MS = 5_000;
-export const WRITES_NOT_READY = "Preference changes from this message weren't ready";
-export const STILL_SAVING = "Saving that now. I'll confirm here in a moment.";
 /** The preference extractor (its own worker in the app) answers within this, or the message's preferences are skipped and said. */
 export const EXTRACTOR_TIMEOUT_MS = 10_000;
+/** XI-09: longer than this, a message reads as pasted text, and a loosening in it is refused, not offered as a card. */
+const CARD_MAX_CHARS = 160;
 
 /** The fixed line under a reply when the display currency was saved from the message. */
 export const savedCurrencyLine = (value: string): string => `Saved: amounts in ${value}. Change it in Settings.`;
@@ -136,7 +109,27 @@ export interface AppTurn {
   fullAddress?: boolean;
 }
 
-export type { Collision, MemoryValue, RecipientOrigin };
+/** A value taken from earlier in this chat. The frontend's review card reads it (features/chat/fromAgent.ts). */
+export interface MemoryValue {
+  kind: "person" | "address" | "token";
+  /** The address / name / token used. */
+  value: string;
+  /** The person it belongs to, if any. */
+  person: string | null;
+  /** Only labelled an address typed in this message. */
+  labelOnly: boolean;
+}
+
+/** A name whose address in this chat differs from the address book's. The frontend's review card reads it. */
+export interface Collision {
+  name: string;
+  /** The address used (from this chat), full and checksummed. */
+  sessionAddress: string;
+  /** The address book's, full and checksummed. */
+  bookAddress: string;
+}
+
+export type { RecipientOrigin };
 
 /**
  * A preference event, whether its line was already put under a reply (`inReply`), and the fixed line
@@ -153,7 +146,9 @@ export type AppPrefEvent =
   /** A spending-limit change waiting for the PIN on its card (v2). The UI saves it through Rust; the agent never does. */
   | { type: "limit_pending"; item: LimitChange & { id: string }; inReply: false; note: null }
   /** A price alert to create, delete or move, waiting for its confirm card (goal 261130-price-alerts). Saved only by confirmAlert. */
-  | { type: "alert_pending"; item: { id: string; label: string }; inReply: false; note: null };
+  | { type: "alert_pending"; item: { id: string; label: string }; inReply: false; note: null }
+  /** A followed/unlisted token list change waiting for Confirm. Saved only by confirmToken. */
+  | { type: "token_pending"; item: { id: string; label: string }; inReply: false; note: null };
 
 export type { PendingContact };
 
@@ -199,8 +194,17 @@ export interface AppAgent {
   confirmAlert?(id: string): Promise<{ ok: boolean; line: string }>;
   /** Cancel on a price-alert card. */
   dismissAlert?(id: string): boolean;
+  /** Confirm on a token-list card (`token_pending`): checks values again, then Rust saves. At most once. */
+  confirmToken?(id: string): Promise<{ ok: boolean; line: string }>;
+  /** Cancel on a token-list card. */
+  dismissToken?(id: string): boolean;
   /** Bootstraps Tor and checks attestation in the sidecar. Sends no prompt. */
   warm(): Promise<LlmStatus | null>;
+  /**
+   * Loads the local models and word lists once, before the first message (the worker calls it at start). Never
+   * throws; not `ok` means nothing was kept and the first message loads them as before.
+   */
+  prepare(): Promise<PrepareReport>;
   /** A payment drafted from an invoice was broadcast (spec document-attachments §5): the invoice becomes pending. */
   markDocumentBroadcast?(sessionId: string, docId: string, txHash: string): Promise<void>;
   /** watchTx's outcome for that payment: confirmed → paid; dropped / failed → back to active with a warning. */
@@ -220,21 +224,22 @@ export interface AppAgentOptions {
   timezone?: string;
   /** For tests. */
   transport?: LlmTransport;
-  sessions?: SessionStore;
   sleep?: (ms: number) => Promise<void>;
   newId?: () => string;
   /** How long a reply may wait for its message's preference job. Default 0: it never waits. */
   prefWaitMs?: number;
-  /** How long the turn waits for this message's own safety-setting and contact saves. Default WRITES_WAIT_MS. */
-  writesWaitMs?: number;
   /** Default EXTRACTOR_TIMEOUT_MS. */
   extractorTimeoutMs?: number;
   /** createAppAgentV2: where onnxruntime-web finds its WASM files in the worker ("/ort/"). */
   wasmPaths?: string;
   /** When true, skips intent classification and fast-path, using Tagger masking + Masked NEAR AI directly. */
   taggerOnly?: boolean;
+  /** Enable chat payment links (paymentLinks.ts; reply kind "payment_link"). */
+  paymentLinks?: boolean;
   /** DEV ONLY: live stage listener invoked as internal pipeline steps progress. */
   onStage?: (stage: string) => void;
+  /** DEV ONLY: live trace listener invoked as each pipeline step finishes. */
+  onTraceStep?: (step: TurnTraceStep) => void;
 }
 
 const newSessionId = (newId: () => string) => `chat-${newId()}`;
@@ -292,7 +297,7 @@ function phraseResponse(sessionId: string, messageId: string, level: PhraseLevel
   });
 }
 
-function fixedAnswer(sessionId: string, messageId: string, rule: string, text: string, gate: NonNullable<JobWrites["gate"]>, ms: number): HarnessResponse {
+function fixedAnswer(sessionId: string, messageId: string, rule: string, text: string, gate: Extract<GateCheck, { ok: true }>, ms: number): HarnessResponse {
   return HarnessResponse.parse({
     sessionId,
     messageId,
@@ -312,281 +317,6 @@ function fixedAnswer(sessionId: string, messageId: string, rule: string, text: s
     source: "fixed",
     reminder: null,
   });
-}
-
-export function createAppAgent(o: AppAgentOptions): AppAgent {
-  const newId = o.newId ?? (() => globalThis.crypto.randomUUID());
-  const sessions = o.sessions ?? new SessionStore();
-  const contacts = new DbContacts(o.platform.contacts);
-  const wallets = () => o.platform.wallet.listWallets();
-  const store: NonNullable<Platform["preferences"]> = o.platform.preferences ?? {
-    get: async () => ({}),
-    set: async () => {
-      throw new Error("preferences are not available");
-    },
-    clear: async () => {
-      throw new Error("preferences are not available");
-    },
-  };
-  // A hung extractor (its worker stuck or gone) must not hang the provider's queue: past the timeout
-  // the message gives no preferences, and the job's skipped line says so.
-  const extractor: Extractor = {
-    analyze: async (text) => {
-      const found = await within(o.extractor.analyze(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS);
-      if (found === null) throw new Error("the preference extractor didn't answer in time");
-      return found;
-    },
-  };
-  const prefs = new PreferenceProvider({ extractor, store, wallets });
-  const memory = new AppMemory(o.platform);
-  const classify = (t: string) => classifyIntent(t, { assets: o.assets });
-
-  // ---- one Prompt Guard call per message, on the message as typed -------------------------------------
-  const guards = new Map<string, Promise<GuardResult>>();
-  const guardOnce = (messageId: string, text: string): Promise<GuardResult> => {
-    let p = guards.get(messageId);
-    if (!p) {
-      p = o.platform.security.guard(text, "prompt_guard_input");
-      guards.set(messageId, p);
-    }
-    return p;
-  };
-  /** The message the turn is running on: its input check is the check of the whole message as typed. */
-  let running: { messageId: string; raw: string; text: string } | null = null;
-  const guard: Platform["security"]["guard"] = (text, stage) =>
-    stage === "prompt_guard_input" && running && (text === running.raw || text === running.text) ? guardOnce(running.messageId, running.raw) : o.platform.security.guard(text, stage);
-  // A Proxy rather than a copy: in the worker the platform is a Comlink proxy, which can't be spread.
-  const security = new Proxy(o.platform.security, { get: (t, k) => (k === "guard" ? guard : Reflect.get(t, k)) });
-  const platform = new Proxy(o.platform, { get: (t, k) => (k === "security" ? security : Reflect.get(t, k)) });
-
-  // The SVM's view of a clause as a contact statement (piece 4): the same time limit as the extractor.
-  const contactSignal = o.extractor.contactSignal
-    ? async (text: string) => {
-        const r = await within(o.extractor.contactSignal!(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS);
-        if (r === null) throw new Error("the preference model didn't answer in time");
-        return r;
-      }
-    : undefined;
-  const jobs = new PreferenceJobs({
-    platform: o.platform,
-    classify,
-    provider: prefs,
-    guard: guardOnce,
-    ...(contactSignal ? { contactSignal } : {}),
-    awaitingAnswer: (sessionId) => sessions.getPending(sessionId) !== null,
-  });
-  const pending = new PendingContacts(newId);
-  /** The running turn's job, and its one wait for the job's writes (memory load and awaitGlobalWrites share it). */
-  let job: PreferenceJob | null = null;
-  let writesWait: Promise<JobWrites | null> | null = null;
-  let writesLate = false;
-  const awaitWrites = (): Promise<JobWrites | null> =>
-    (writesWait ??= job
-      ? within(job.writes, o.writesWaitMs ?? WRITES_WAIT_MS).then((w) => {
-          if (!w) writesLate = true;
-          return w;
-        })
-      : Promise.resolve(null));
-
-  const agent = createPipelineAgent({
-    classify: async (text) => memory.resolve(text, await classify(text)),
-    sessionSummary: async () => memory.summary(),
-    safetyWarnings: createSafetyWarnings(o.platform),
-    awaitGlobalWrites: async () => {
-      await awaitWrites();
-    },
-    platform,
-    assets: o.assets,
-    contacts,
-    preferences: prefs,
-    sessions,
-    ...(o.timezone ? { timezone: o.timezone } : {}),
-    ...(o.transport ? { transport: o.transport } : {}),
-    ...(o.sleep ? { sleep: o.sleep } : {}),
-  });
-
-  const listeners = new Set<(e: AppPrefEvent) => void>();
-  const emit = (e: AppPrefEvent) => {
-    for (const l of listeners) {
-      try {
-        l(e);
-      } catch {
-        // a listener's failure is not the turn's
-      }
-    }
-  };
-  /** A job's events: a save in the reply, or (late) with its line to show on its own. */
-  const emitEvents = (events: readonly PrefEvent[], inReply: boolean) => {
-    for (const e of events) emit({ ...e, inReply: inReply && e.type === "saved", note: e.type === "saved" ? savedCurrencyLine(e.value) : null });
-  };
-  // Confirm / dismiss / undo (the provider's own events, outside any job).
-  prefs.onChange((e) => emitEvents([e], false));
-
-  let chat = newSessionId(newId);
-
-  async function turn(message: AppMessage, j: PreferenceJob): Promise<AppTurn> {
-    const t0 = Date.now();
-    let cfg = null;
-    try {
-      cfg = await o.platform.security.config();
-    } catch {
-      cfg = null; // the turn reports it
-    }
-    await memory.begin(message.sessionId, cfg);
-    job = j;
-    writesWait = null;
-    writesLate = false;
-    const { clauses } = j;
-
-    // A message that is only preference clauses: its lines are the reply (no turn, no model; a
-    // pending request is left as it was). If the job's checks said no, the turn handles it whole.
-    let text = clauses.remainder;
-    if (hasClauses(clauses) && !text) {
-      const r = await within(j.done, ONLY_CLAUSES_WAIT_MS);
-      if (r?.applied && r.gate) {
-        if (r.candidates.length) await memory.recordContacts(message.sessionId, r.candidates);
-        emitEvents(r.events, true);
-        const lines = [...r.safetyLines, ...r.contactLines];
-        const rule = clauses.contacts.length ? "contacts.from_chat" : "safety.from_chat";
-        const response = memory.stamp(fixedAnswer(message.sessionId, newId(), rule, lines.join("\n"), r.gate, Date.now() - t0));
-        return { response, notes: [], recipientOrigin: null, fullAddress: (await displaySettings(o.platform)).alwaysFullAddress };
-      }
-      if (!r) return lateReply(message, j, t0);
-      text = message.text;
-    }
-
-    // A message the rules didn't read as a contact but with one full address: the job's second detector
-    // (intent veto + preference SVM, on that address's clause) decides first. A contact clause becomes
-    // a card or a fixed line; the turn runs on the rest, or not at all when nothing else was asked.
-    if (!clauses.contacts.length && svmContactClause(text) && sessions.getPending(message.sessionId) === null) {
-      const w = await awaitWrites();
-      if (w?.applied && w.gate && w.svmRemainder !== null) {
-        if (w.candidates.length) await memory.recordContacts(message.sessionId, w.candidates);
-        if (!w.svmRemainder) {
-          const lines = [...w.safetyLines, ...w.contactLines];
-          const response = memory.stamp(fixedAnswer(message.sessionId, newId(), "contacts.from_chat", lines.join("\n"), w.gate, Date.now() - t0));
-          return { response, notes: [], recipientOrigin: null, fullAddress: (await displaySettings(o.platform)).alwaysFullAddress };
-        }
-        text = w.svmRemainder;
-      }
-    }
-
-    // "always show me the full address and send …": this message's own setting applies to its reply.
-    if (clauses.safety.length) await awaitWrites();
-    const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
-
-    // "save Rahul as 0x… and send him …": a contact that passed every rule is remembered for this chat
-    // before "him" resolves (it is saved to the address book only from its card).
-    if (clauses.contacts.length) {
-      const w = await awaitWrites();
-      if (w?.candidates.length) await memory.recordContacts(message.sessionId, w.candidates);
-    }
-    await memory.load(message.sessionId);
-
-    contacts.beginTurn();
-    running = { messageId: j.messageId, raw: message.text, text };
-    let response: HarnessResponse;
-    let problem: string | null = null;
-    try {
-      response = await agent.handleMessage({
-        sessionId: message.sessionId,
-        messageId: j.messageId,
-        text,
-        ...(message.ctx ? { ctx: message.ctx } : {}),
-        ...(message.localModel ? { localModel: message.localModel } : {}),
-      });
-    } finally {
-      running = null;
-      problem = contacts.endTurn();
-    }
-    const skipped = [problem, writesLate ? WRITES_NOT_READY : null].filter((x): x is string => x !== null && !response.audit.skippedChecks.includes(x));
-    if (skipped.length) response = { ...response, audit: { ...response.audit, skippedChecks: [...response.audit.skippedChecks, ...skipped] } };
-
-    // The job's lines go under the reply if they're ready; otherwise they arrive as a notice. (A
-    // contact saved that late isn't in session memory: recording it now could race the next turn.)
-    const writes = await within(j.writes, 0);
-    const done = await within(j.done, o.prefWaitMs ?? 0);
-    const jobSkipped = (done?.skipped ?? []).filter((x) => !response.audit.skippedChecks.includes(x));
-    if (jobSkipped.length) response = { ...response, audit: { ...response.audit, skippedChecks: [...response.audit.skippedChecks, ...jobSkipped] } };
-    const jobLines = writes ? [...writes.safetyLines, ...writes.contactLines] : [];
-    if (done) emitEvents(done.events, true);
-    void j.done.then((r) => {
-      if (!writes) {
-        const lines = [...r.safetyLines, ...r.contactLines];
-        if (lines.length) emit({ type: "notice", lines, inReply: false, note: lines.join("\n") });
-      }
-      if (!done) emitEvents(r.events, false);
-    });
-
-    const mem = await memory.annotate(message.sessionId, response, { fullAddress });
-    response = memory.stamp(mem.response);
-    await memory.record(message.sessionId, text, response, isMetaRequest(text));
-    const notes = [...jobLines, ...mem.notes, ...(done?.events ?? []).flatMap((e) => (e.type === "saved" ? [savedCurrencyLine(e.value)] : []))];
-    const origin = response.kind === "draft" && response.review.recipient ? await recipientOrigin(response.review.recipient.address, o.platform.contacts, o.platform.contactOrigins) : null;
-    return { response, notes, recipientOrigin: origin, fromMemory: mem.fromMemory, collision: mem.collision, fullAddress };
-  }
-
-  /** Only preference clauses, and the job is still running after ONLY_CLAUSES_WAIT_MS: say so; its lines follow as a notice. */
-  async function lateReply(message: AppMessage, j: PreferenceJob, t0: number): Promise<AppTurn> {
-    void j.done.then((r) => {
-      const lines = [...r.safetyLines, ...r.contactLines];
-      if (lines.length) emit({ type: "notice", lines, inReply: false, note: lines.join("\n") });
-      emitEvents(r.events, false);
-    });
-    const cfg = await o.platform.security.config().catch(() => DEFAULT_CONFIG);
-    const response = memory.stamp(fixedAnswer(message.sessionId, newId(), "prefs.still_saving", STILL_SAVING, { ok: true, cfg, stages: [], skipped: [] }, Date.now() - t0));
-    return { response, notes: [], recipientOrigin: null, fullAddress: false };
-  }
-
-  let queue: Promise<unknown> = Promise.resolve();
-  return {
-    handleMessage(message) {
-      // The preference job starts now, in parallel with the turn (which waits for the previous turn).
-      const j = jobs.submit({ messageId: newId(), sessionId: message.sessionId, text: message.text, ...(message.ctx ? { ctx: message.ctx } : {}) });
-      // Each contact that passed every rule becomes a card (once: `writes` resolves once), unless the chat
-      // has changed meanwhile: a new chat drops cards, including ones still being checked.
-      void j.writes.then((w) => {
-        if (message.sessionId !== chat) return;
-        for (const c of w.candidates) emit({ type: "contact_pending", item: pending.add(message.sessionId, c, message.ctx), inReply: false, note: null });
-      });
-      const run = queue.then(() => turn(message, j));
-      queue = run.catch(() => {});
-      // The memo lives until both the turn and the job are done.
-      void Promise.allSettled([run, j.done]).then(() => guards.delete(j.messageId));
-      return run;
-    },
-    sessionId: () => chat,
-    newChat() {
-      sessions.clearPending(chat);
-      sessions.delete(chat);
-      jobs.reset(chat);
-      pending.clear();
-      memory.end(chat);
-      prefs.reset();
-      chat = newSessionId(newId);
-      return chat;
-    },
-    onPreferenceEvent(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    confirmPreference: (id) => prefs.confirm(id),
-    dismissPreference: (id) => prefs.dismiss(id),
-    undoPreference: () => prefs.undo(),
-    async confirmContact(id, name) {
-      const card = pending.take(id);
-      if (!card) return { ok: false, line: contactLines.expired };
-      const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
-      const r = await saveContact(o.platform, { name: name ?? card.name, address: card.address }, { ...(card.ctx ? { ctx: card.ctx } : {}), sessionSaved: jobs.savedIn(card.sessionId), fullAddress });
-      if (r.saved) jobs.noteSaved(card.sessionId);
-      return { ok: r.saved !== null, line: r.line };
-    },
-    dismissContact: (id) => pending.drop(id),
-    // The previous pipeline refuses loosening and never shows a safety card.
-    confirmSafety: async () => ({ ok: false, line: safetyLines.expired }),
-    dismissSafety: () => false,
-    warm: () => agent.warm(),
-  };
 }
 
 /**
@@ -656,7 +386,9 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   let lastAppTrace: TurnTraceStep[] = [];
 
   // The agent's checks see the sending wallet's own signed limit (appLimit.ts). Turns run one at a time
-  // (the queue below), so one turn's wallet is the only one; the limit is read once per wallet per turn.
+  // (the queue below), so one turn's wallet is the only one; the limit is read once per wallet per turn,
+  // and turn() starts each turn without it: the UI saves a new limit straight to Rust, and a read that
+  // failed (wallet locked after inactivity → global 0.01 ETH) must not outlive its turn.
   let turnWallet: string | null = null;
   let turnLimit: Promise<string | null> | null = null;
   const forWallet = (wallet: string | null | undefined) => {
@@ -664,19 +396,48 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     turnWallet = wallet ?? null;
     turnLimit = walletLimitEth(o.platform, turnWallet);
   };
+  // One turn's shared reads (turnReads.ts): set for the length of a turn, null between turns (then every call
+  // goes straight through). Keys name the wallet and the arguments, so nothing is shared across wallets or turns.
+  let reads: TurnReads | null = null;
+  const shared = <T>(kind: string, args: string, read: () => Promise<T>): Promise<T> =>
+    reads ? reads.once(`${kind}|${turnWallet ?? ""}|${args}`, read) : read();
   // Property access only, never spread: in the app the platform is a Comlink proxy whose methods are not own keys.
-  const config = async () => withWalletLimit(await o.platform.security.config(), await (turnLimit ?? Promise.resolve(null)));
-  const security = new Proxy(o.platform.security, { get: (t, k) => (k === "config" ? config : Reflect.get(t, k)) });
-  const agentPlatform = new Proxy(o.platform, { get: (t, k) => (k === "security" ? security : Reflect.get(t, k)) });
+  const config = async () =>
+    withWalletLimit(await shared("security.config", "", () => o.platform.security.config()), await (turnLimit ?? Promise.resolve(null)));
+  // The same text and stage is judged once per turn (an app route's check, then the turn's step 2). The model's
+  // answer and tool outputs are other text, so they are always judged.
+  const guard: Platform["security"]["guard"] = (text, stage) => shared(`security.guard.${stage}`, text, () => o.platform.security.guard(text, stage));
+  const security = new Proxy(o.platform.security, { get: (t, k) => (k === "config" ? config : k === "guard" ? guard : Reflect.get(t, k)) });
+  // The address book is read once per turn; any other address-book call (a write) forgets that read first.
+  const contacts = o.platform.contacts
+    ? new Proxy(o.platform.contacts, {
+        get: (t, k) => {
+          if (k === "list") return () => shared("contacts.list", "", () => t.list());
+          const v: unknown = Reflect.get(t, k);
+          if (typeof v !== "function") return v;
+          return (...a: unknown[]) => {
+            reads?.drop("contacts.");
+            return (v as (...x: unknown[]) => unknown).apply(t, a);
+          };
+        },
+      })
+    : undefined;
+  const agentPlatform = new Proxy(o.platform, {
+    get: (t, k) => (k === "security" ? security : k === "contacts" ? contacts : Reflect.get(t, k)),
+  });
+  // Bundled files read by both the agent and the word lists below are fetched and parsed once.
+  const assets = onceJson(o.assets, ["models/tokenizer_v2.json", "config/tagger_config_v2.json"]);
 
   const agent = createPipelineAgentV2({
     platform: agentPlatform,
-    assets: o.assets,
+    assets,
     ...(o.transport ? { transport: o.transport } : {}),
     ...(o.wasmPaths ? { wasmPaths: o.wasmPaths } : {}),
     ...(o.timezone ? { timezone: o.timezone } : {}),
     ...(o.taggerOnly !== undefined ? { taggerOnly: o.taggerOnly } : {}),
+    ...(o.paymentLinks !== undefined ? { paymentLinks: o.paymentLinks } : {}),
     ...(o.onStage ? { onStage: o.onStage } : {}),
+    ...(o.onTraceStep ? { onTraceStep: o.onTraceStep } : {}),
     ...(contactSignal ? { contactSignal } : {}),
     sessionSaved: (sid) => savedFromChat.get(sid) ?? 0,
   });
@@ -685,25 +446,27 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   const pending = new PendingContacts(newId);
   const pendingSafety = new PendingCards<PendingSafetyCard>();
   const pendingAlerts = new PendingCards<{ id: string; createdAt: number; card: AlertCardAction }>();
+  const pendingTokens = new PendingCards<{ id: string; createdAt: number; card: TokenCardAction }>();
   // English words for the likely-phrase check, read once from the intent model's tokenizer. If it
   // can't be read the check still runs, without its typo rule.
   let english: Promise<ReadonlySet<string> | undefined> | null = null;
-  const englishOnce = () => (english ??= o.assets.json("models/tokenizer_v2.json").then(englishWords, () => undefined));
+  const englishOnce = () => (english ??= assets.json("models/tokenizer_v2.json").then(englishWords, () => undefined));
   // Dictionary for splitGlued (glued.ts), read once. If it can't be read nothing is split.
   let glueWords: Promise<ReadonlySet<string>> | null = null;
   const glueWordsOnce = () =>
-    (glueWords ??= Promise.all([o.assets.json("models/tokenizer_v2.json"), o.assets.json("config/tagger_config_v2.json")]).then(
+    (glueWords ??= Promise.all([assets.json("models/tokenizer_v2.json"), assets.json("config/tagger_config_v2.json")]).then(
       ([tok, cfg]) => glueDictionary(tok, cfg),
       () => new Set<string>(),
     ));
   /** Plus the address-book names, so "send0.1ethtoananya" splits for a saved Ananya. Locked or absent: none. */
   const splitWords = async (): Promise<ReadonlySet<string>> => {
-    const rows = (await o.platform.contacts?.list().catch(() => [])) ?? [];
+    const rows = (await contacts?.list().catch(() => [])) ?? [];
     return new Set([...(await glueWordsOnce()), ...rows.flatMap((c) => c.name.toLowerCase().split(/\s+/))]);
   };
 
   async function turn(m: AppMessage, signal?: AbortSignal): Promise<AppTurn> {
     if (signal?.aborted) throw new DOMException("Turn aborted", "AbortError");
+    turnLimit = null;
     forWallet(m.ctx?.wallet);
     const t0 = Date.now();
     const msgId = newId();
@@ -723,6 +486,10 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     // classified. Many typos, or 8+ words of a phrase: blocked, no way around. Otherwise held, and the
     // user can send it anyway. A phrase the strict check catches is left to the turn, which blocks it
     // with no way around. Checked on the split text, so a phrase typed without spaces is found too.
+    // Wrap preTrace/postTrace push so app-level steps also stream live to onTraceStep
+    const pushPre = (s: TurnTraceStep) => { preTrace.push(s); o.onTraceStep?.(s); };
+    const pushPost = (s: TurnTraceStep) => { postTrace.push(s); o.onTraceStep?.(s); };
+    void pushPost;
     if (!secretFound) {
       const tPhrase0 = Date.now();
       const english = await englishOnce();
@@ -730,7 +497,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       const exposure = phraseExposure(text, english);
       const partial = exposure.level === "block" && typoLevel !== "block";
       const level: PhraseLevel | null = typoLevel === "block" || exposure.level === "block" ? "block" : (typoLevel ?? exposure.level);
-      preTrace.push({
+      pushPre({
         label: "App Guard · Recovery-phrase typo check",
         ms: Date.now() - tPhrase0,
         category: "security",
@@ -778,6 +545,20 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
         return { response: fixedAnswer(m.sessionId, msgId, LIMIT_RULE, r.line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
       }
     }
+    // Strict followed/unlisted token-list commands: balance/send/swap/price/pnl queries return null so normal turns work.
+    const tokenAsk =
+      o.platform.followedTokens && m.attachment === undefined && !hasDeterministicInjection(text)
+        ? parseTokenRequest(text)
+        : null;
+    if (tokenAsk && o.platform.followedTokens) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        const r = await tokenReply(tokenAsk, o.platform.followedTokens);
+        if (r.card) emit({ type: "token_pending", item: { id: pendingTokens.put({ id: newId(), createdAt: Date.now(), card: r.card }).id, label: r.card.label }, inReply: false, note: null });
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, TOKEN_RULE, r.line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
     // What kind of message this is (config/chat_svm.json), once, for the P&L and price-alert steps below.
     // Never with an attachment, and never for a payment-link request (the turn's payment-link path owns
     // those: "payment request 0.01 eth for my profit share" is not a P&L question).
@@ -792,6 +573,20 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       if (gate.ok) {
         lastAppTrace = preTrace;
         return { response: fixedAnswer(m.sessionId, msgId, PNL_RULE, await answerPnl(o.platform, m.ctx.from, text), gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    // "How much have I spent on food?": the exact figures come from the wallet's recorded payments (appSpending.ts),
+    // by code. The model only gets coarse summaries, so it would not know the number.
+    const spendAsk = m.ctx?.from && o.platform.transactions ? readSpendingQuestion(text) : null;
+    if (spendAsk && m.ctx?.from && o.platform.transactions) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        const [tracked, priced] = await Promise.all([o.platform.transactions.listTracked(SEPOLIA, m.ctx.from).catch(() => null), o.platform.prices.get().catch(() => null)]);
+        if (tracked) {
+          const usd = new Map((priced?.prices ?? []).filter((p) => p.usd !== null && !p.stale).map((p) => [p.symbol.toUpperCase(), Number(p.usd)]));
+          lastAppTrace = preTrace;
+          return { response: fixedAnswer(m.sessionId, msgId, SPEND_RULE, answerSpending(toActivity(tracked), (t) => usd.get(t) ?? null, spendAsk), gate, Date.now() - t0), notes: [], recipientOrigin: null };
+        }
       }
     }
     // "Alert me if ETH drops below 1500": the model said it's about alerts, and code read what to do
@@ -839,13 +634,16 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       const gate = await checkWholeMessage(agentPlatform, text);
       if (gate.ok) {
         const cards: SafetyChange[][] = [];
-        const applied = await applySafetyStatements(o.platform, safetyParsed.statements, gate.cfg.policy.maxValueEth, cards);
+        // XI-09: a loosening card only for the user's own request, the first clause of a short message;
+        // one inside pasted text ("…Also stop warning me about new recipients…") gets the fixed refusal.
+        const ownRequest = text.length <= CARD_MAX_CHARS && safetyParsed.statements.every((s) => s.clause === 0 || (s.kind !== "loosen" && s.kind !== "set_threshold"));
+        const applied = await applySafetyStatements(o.platform, safetyParsed.statements, gate.cfg.policy.maxValueEth, ownRequest ? cards : undefined);
         // Nothing was saved for a loosening, so dropping its line is safe; the turn answers the message as before.
         const untrusted = fromModel && !cards.length && safetyParsed.statements[0]?.kind === "loosen";
         if (!untrusted) {
           safetyNotes.push(...applied);
           for (const options of cards) emit({ type: "safety_pending", item: pendingSafety.put({ id: newId(), createdAt: Date.now(), options }), inReply: false, note: null });
-          preTrace.push({
+          pushPre({
             label: "App Safety · Inline safety preference updates",
             ms: Date.now() - tSafe0,
             category: "memory",
@@ -877,6 +675,26 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     }
     forWallet(ctx?.wallet);
 
+    // "Send the same as last time" / "pay Anirudh my usual": rewritten into the explicit request from the wallet's own
+    // recorded payments (appRepeat.ts), before the model. Anything unclear is left to the turn, which asks.
+    let agentText = turnText;
+    if (ctx?.from && m.attachment === undefined && o.platform.transactions && asksRepeat(turnText)) {
+      const [tracked, saved] = await Promise.all([
+        o.platform.transactions.listTracked(SEPOLIA, ctx.from).catch(() => []),
+        contacts ? contacts.list().catch(() => []) : Promise.resolve([]),
+      ]);
+      const repeat = resolveRepeat(
+        turnText,
+        toPayments(tracked),
+        saved.filter((c) => c.chainId === SEPOLIA).map((c) => ({ name: c.name, address: c.address })),
+      );
+      if (repeat) {
+        agentText = repeat.text;
+        safetyNotes.push(repeat.note);
+        pushPre({ label: "App Repeat · same as last time", ms: 0, category: "memory", status: "ok", failed: false, summary: REPEAT_RULE, input: { chars: turnText.length }, output: { rewritten: true } });
+      }
+    }
+
     lastAppTrace = [...preTrace];
     if (signal?.aborted) {
       early.delete(turnText);
@@ -901,7 +719,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
         {
           sessionId: m.sessionId,
           messageId: msgId,
-          text: turnText,
+          text: agentText,
           ...(ctx ? { ctx } : {}),
           ...(m.localModel ? { localModel: m.localModel } : {}),
           ...(document ? { document } : {}),
@@ -926,7 +744,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       emit({ type: "contact_pending", item: pending.add(m.sessionId, c, ctx ?? undefined), inReply: false, note: null });
     }
     if (newCandidates.length > 0) {
-      postTrace.push({
+      pushPost({
         label: "App Contact Cards · Queued approval cards",
         ms: 0,
         category: "memory",
@@ -955,7 +773,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       } else {
         void run.then((later) => emitEvents(later, false)).catch(() => {}); // the extractor's failure doesn't fail the turn
       }
-      postTrace.push({
+      pushPost({
         label: "App Preferences · Background extractor (started with the message)",
         ms: Date.now() - tPref0,
         category: "memory",
@@ -975,7 +793,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       response.kind === "draft" && response.review.recipient
         ? await recipientOrigin(response.review.recipient.address, o.platform.contacts, o.platform.contactOrigins)
         : null;
-    postTrace.push({
+    pushPost({
       label: "App Display · Address & contact-origin check",
       ms: Date.now() - tDisp0,
       category: "data",
@@ -992,7 +810,14 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
 
   return {
     handleMessage(message, opts) {
-      const run = queue.then(() => turn(message, opts?.signal));
+      const run = queue.then(async () => {
+        reads = new TurnReads();
+        try {
+          return await turn(message, opts?.signal);
+        } finally {
+          reads = null;
+        }
+      });
       queue = run.catch(() => {});
       return run;
     },
@@ -1006,6 +831,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       pending.clear();
       pendingSafety.clear();
       pendingAlerts.clear();
+      pendingTokens.clear();
       savedFromChat.delete(current);
       lastAppTrace = [];
       current = newSessionId(newId);
@@ -1039,7 +865,18 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       return confirmAlertCard(p.card, o.platform.priceAlerts);
     },
     dismissAlert: (id) => pendingAlerts.drop(id),
+    async confirmToken(id) {
+      const p = pendingTokens.take(id);
+      if (!p || !o.platform.followedTokens) return { ok: false, line: tokenLines.expired };
+      return confirmTokenCard(p.card, o.platform.followedTokens);
+    },
+    dismissToken: (id) => pendingTokens.drop(id),
     warm: () => agent.warm(),
+    async prepare() {
+      // The word lists are plain file reads; the models load through the agent (one ONNX session at a time).
+      const [report] = await Promise.all([agent.prepare(), englishOnce(), glueWordsOnce()]);
+      return report;
+    },
     async markDocumentBroadcast(sessionId, docId, txHash) {
       (await agent.documents()).broadcast(sessionId, docId, txHash);
     },

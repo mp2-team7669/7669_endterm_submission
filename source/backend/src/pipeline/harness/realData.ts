@@ -22,6 +22,19 @@ import { getChain, SEPOLIA, TOKEN_LISTS } from "../../chain/config";
 import { createPlatformRpcClient } from "../../chain/readRpc";
 import type { ContactCandidate } from "../../contacts/fromChat";
 import type { Platform } from "../../platform/types";
+import { buildRecords, type TrackedRow, type TxDetails, type TxRecord } from "../../portfolio/records";
+
+/**
+ * One balance read this turn. `ethBalance` / a token's `balance` hold "0" until a read succeeds, so a reply
+ * must check this first: a failed or missing read is never shown as a zero balance.
+ */
+export type BalanceRead =
+  | { status: "ok" }
+  | { status: "error"; reason: "not_read" | "rpc_failed" | "account_unavailable" };
+
+const READ_OK: BalanceRead = { status: "ok" };
+const NOT_READ: BalanceRead = { status: "error", reason: "not_read" };
+const RPC_FAILED: BalanceRead = { status: "error", reason: "rpc_failed" };
 
 export interface V2Token {
   symbol: string;
@@ -38,6 +51,10 @@ export interface V2Account {
   address: string;
   ethBalance: string;
   tokens: Record<string, V2Token>;
+  /** Whether `ethBalance` was read this turn (ensureNetwork). */
+  ethRead: BalanceRead;
+  /** Whether `tokens` were read this turn; only the active account's tokens are ever read. */
+  tokensRead: BalanceRead;
 }
 
 export interface V2Contact {
@@ -49,36 +66,72 @@ export interface V2Contact {
   addedAt: number;
 }
 
+/** A tracked transaction's state, from its tracked row and receipt (a reverted one is "failed", never "confirmed"). */
+export type V2TxStatus = "pending" | "confirmed" | "failed" | "dropped" | "replaced" | "unknown";
+
 export interface V2Transaction {
   id: string;
   hash: string;
-  type: "send" | "swap";
+  /** What it was, from the details the app saved when it was sent; null when none were saved (loadTxDetails). */
+  type: TxDetails["kind"] | null;
   from: string;
+  /** Send: the receiver; swap: your own account; approve: the spender. Unknown without saved details. */
   to?: string;
   amount: string;
   token: string;
-  status: "confirmed" | "pending" | "failed";
+  status: V2TxStatus;
   timestamp: number;
 }
 
 export interface V2Schedule {
   id: string;
+  label?: string | null;
   to: string;
   amount: string;
   token: string;
   cadence: string;
+  startLocal?: string;
+  status?: string;
   nextRun: number;
   active: boolean;
 }
 
-const EMPTY_ACCOUNT: V2Account = { id: "none", name: "No account", address: "0x0000000000000000000000000000000000000000", ethBalance: "0", tokens: {} };
+const NO_ACCOUNT: BalanceRead = { status: "error", reason: "account_unavailable" };
+const EMPTY_ACCOUNT: V2Account = { id: "none", name: "No account", address: "0x0000000000000000000000000000000000000000", ethBalance: "0", tokens: {}, ethRead: NO_ACCOUNT, tokensRead: NO_ACCOUNT };
 
 /** Intents whose answer or checks use on-chain balances. */
 const BALANCE_INTENTS: ReadonlySet<string> = new Set(["check_balance", "view_token_holdings", "view_portfolio", "send_crypto", "swap_tokens", "create_schedule"]);
 /** Intents whose answer or review card uses live prices. */
 const PRICE_INTENTS: ReadonlySet<string> = new Set(["get_price", "get_market_info", "view_portfolio", "view_token_holdings", "send_crypto", "swap_tokens", "create_schedule"]);
 
-const txStatus = (s: string): V2Transaction["status"] => (s === "pending" ? "pending" : s === "dropped" || s === "failed" ? "failed" : "confirmed");
+function txStatus(r: Pick<TxRecord, "status" | "receiptStatus">): V2TxStatus {
+  switch (r.status) {
+    case "pending":
+      return "pending";
+    case "included":
+    case "finalized":
+      return r.receiptStatus === 1 ? "confirmed" : r.receiptStatus === 0 ? "failed" : "unknown";
+    case "dropped":
+    case "replaced":
+      return r.status;
+    default:
+      return "unknown";
+  }
+}
+
+function toV2Transaction(r: TxRecord): V2Transaction {
+  return {
+    id: r.txHash,
+    hash: r.txHash,
+    type: r.details?.kind ?? null,
+    from: r.accountAddress,
+    ...(r.details ? { to: r.details.recipient } : {}),
+    amount: r.details?.amount ?? "",
+    token: r.details?.token ?? "",
+    status: txStatus(r),
+    timestamp: r.createdAt,
+  };
+}
 
 export class RealData {
   private accounts: V2Account[] = [];
@@ -96,6 +149,15 @@ export class RealData {
   private ctx: { wallet: string; from: string } | null = null;
   private balancesLoaded = false;
   private pricesLoaded = false;
+  private trackedRows: TrackedRow[] = [];
+  /** Addresses this account has paid, from the tracked rows' own recipient (no details load needed); failed sends are left out (XI-02). */
+  private pastRecipients: string[] = [];
+  /** False when the tracked-transaction list couldn't be read this turn: an empty list then means "unknown". */
+  private txListRead = false;
+  private txDetailsLoaded = false;
+  /** This turn's time (ms, monotonic) in refresh() and in ensureNetwork(), for the audit's timingsMs. */
+  private loadMs = 0;
+  private networkMs = 0;
 
   /**
    * Loads the local part of the user's data for one turn, before Prompt Guard and the classifier:
@@ -113,6 +175,9 @@ export class RealData {
     this.prices = {};
     this.balancesLoaded = false;
     this.pricesLoaded = false;
+    this.txDetailsLoaded = false;
+    this.networkMs = 0;
+    const t0 = performance.now();
 
     const [wallets, contacts, txs, schedules, pauseRes] = await Promise.all([
       this.attempt("Your wallet accounts could not be loaded.", () => platform.wallet.listWallets()),
@@ -134,9 +199,11 @@ export class RealData {
       address: getAddress(a.address),
       ethBalance: "0",
       tokens: {},
+      ethRead: NOT_READ,
+      tokensRead: NOT_READ,
     }));
     if (!accounts.some((a) => a.address.toLowerCase() === ctx.from.toLowerCase())) {
-      accounts.unshift({ id: "selected", name: "Selected account", address: getAddress(ctx.from), ethBalance: "0", tokens: {} });
+      accounts.unshift({ id: "selected", name: "Selected account", address: getAddress(ctx.from), ethBalance: "0", tokens: {}, ethRead: NOT_READ, tokensRead: NOT_READ });
     }
     this.accounts = accounts;
     this.active = accounts.find((a) => a.address.toLowerCase() === ctx.from.toLowerCase()) ?? accounts[0] ?? EMPTY_ACCOUNT;
@@ -151,25 +218,24 @@ export class RealData {
         relations: [...(this.relations.get(c.address.toLowerCase()) ?? [])],
         addedAt: c.createdAt ?? 0,
       }));
-    this.transactions = (txs ?? []).map((t) => ({
-      id: t.txHash,
-      hash: t.txHash,
-      type: "send" as const,
-      from: t.accountAddress,
-      amount: "",
-      token: "ETH",
-      status: txStatus(t.status),
-      timestamp: t.createdAt ?? 0,
-    }));
+    this.txListRead = txs !== null;
+    this.trackedRows = (txs ?? []).filter((t) => t.chainId === SEPOLIA);
+    this.pastRecipients = (txs ?? []).flatMap((t) => (t.chainId === SEPOLIA && t.recipient && t.status !== "failed" ? [t.recipient] : []));
+    // Without the saved details here (one storage read per row): loadTxDetails() adds them when a reply needs them.
+    this.transactions = (await buildRecords(this.trackedRows, [], async () => null)).map(toV2Transaction);
     this.schedules = (schedules ?? []).map((s) => ({
       id: s.id,
+      label: s.label ?? null,
       to: s.recipient,
       amount: formatEther(BigInt(s.amountWei)),
       token: "ETH",
       cadence: typeof s.recurrence === "string" ? s.recurrence : JSON.stringify(s.recurrence),
+      startLocal: s.startLocal,
+      status: s.status,
       nextRun: s.nextRunAt ?? 0,
       active: s.status === "active",
     }));
+    this.loadMs = performance.now() - t0;
   }
 
   /**
@@ -180,31 +246,43 @@ export class RealData {
   async ensureNetwork(intent: string): Promise<void> {
     const platform = this.platform;
     if (!platform || !this.ctx) return;
-    if (PRICE_INTENTS.has(intent) && !this.pricesLoaded) {
-      this.pricesLoaded = true;
-      const prices = await this.attempt("Prices could not be loaded.", async () => {
-        const r = await platform.prices.get();
-        const out: Record<string, number> = {};
-        for (const p of r.prices) if (p.usd !== null && !p.stale) out[p.symbol.toUpperCase()] = Number(p.usd);
-        if (out.ETH !== undefined) out.WETH ??= out.ETH;
-        return out;
-      });
+    const wantPrices = PRICE_INTENTS.has(intent) && !this.pricesLoaded;
+    const wantBalances = BALANCE_INTENTS.has(intent) && !this.balancesLoaded;
+    if (!wantPrices && !wantBalances) return;
+    this.pricesLoaded ||= wantPrices;
+    this.balancesLoaded ||= wantBalances;
+    const t0 = performance.now();
+    // The three reads don't depend on each other, so they run together; each is still made once per turn.
+    // Problems are recorded afterwards in a fixed order (prices, each account, tokens), not as reads finish.
+    const rpc = createPlatformRpcClient(platform.rpc);
+    const erc20 = TOKEN_LISTS[SEPOLIA] ?? [];
+    const read = <T>(f: () => Promise<T>): Promise<T | null> => f().catch(() => null);
+    const [prices, eths, balances] = await Promise.all([
+      wantPrices
+        ? read(async () => {
+            const r = await platform.prices.get();
+            const out: Record<string, number> = {};
+            for (const p of r.prices) if (p.usd !== null && !p.stale) out[p.symbol.toUpperCase()] = Number(p.usd);
+            if (out.ETH !== undefined) out.WETH ??= out.ETH;
+            return out;
+          })
+        : null,
+      wantBalances ? Promise.all(this.accounts.map((a) => read(() => getEthBalance(rpc, a.address)))) : null,
+      wantBalances ? read(() => getTokenBalances({ rpc, chain: getChain(SEPOLIA) }, this.active.address, erc20.map((t) => t.address))) : null,
+    ]);
+    if (wantPrices) {
+      if (prices === null) this.issues.push("Prices could not be loaded.");
       this.prices = prices ?? {};
-      for (const t of Object.values(this.active.tokens)) t.usdPrice = this.prices[t.symbol] ?? 0;
     }
-    if (BALANCE_INTENTS.has(intent) && !this.balancesLoaded) {
-      this.balancesLoaded = true;
-      const rpc = createPlatformRpcClient(platform.rpc);
-      await Promise.all(
-        this.accounts.map(async (a) => {
-          const eth = await this.attempt(`The balance of ${a.name} could not be read.`, () => getEthBalance(rpc, a.address));
-          a.ethBalance = eth === null ? "0" : formatEther(eth);
-        }),
-      );
-      const erc20 = TOKEN_LISTS[SEPOLIA] ?? [];
-      const balances = await this.attempt("Token balances could not be read.", () =>
-        getTokenBalances({ rpc, chain: getChain(SEPOLIA) }, this.active.address, erc20.map((t) => t.address)),
-      );
+    if (wantBalances && eths) {
+      this.accounts.forEach((a, i) => {
+        const eth = eths[i] ?? null;
+        if (eth === null) this.issues.push(`The balance of ${a.name} could not be read.`);
+        a.ethBalance = eth === null ? "0" : formatEther(eth);
+        a.ethRead = eth === null ? RPC_FAILED : READ_OK;
+      });
+      if (balances === null) this.issues.push("Token balances could not be read.");
+      this.active.tokensRead = balances ? READ_OK : RPC_FAILED;
       if (balances) {
         for (const t of erc20) {
           const raw = balances.get(t.address) ?? balances.get(t.address.toLowerCase()) ?? null;
@@ -215,11 +293,18 @@ export class RealData {
             balance: formatUnits(raw, t.decimals),
             decimals: t.decimals,
             address: t.address,
-            usdPrice: this.prices[t.symbol.toUpperCase()] ?? 0,
+            usdPrice: 0,
           };
         }
       }
     }
+    for (const t of Object.values(this.active.tokens)) t.usdPrice = this.prices[t.symbol] ?? 0;
+    this.networkMs += performance.now() - t0;
+  }
+
+  /** This turn's time in refresh() and ensureNetwork(), rounded (ms). ensureNetwork is 0 when it made no reads. */
+  timings(): { dataLoad: number; network: number } {
+    return { dataLoad: Math.round(this.loadMs), network: Math.round(this.networkMs) };
   }
 
   private async attempt<T>(problem: string, f: () => Promise<T>): Promise<T | null> {
@@ -303,8 +388,31 @@ export class RealData {
     return out;
   }
 
+  /** Newest first. Without loadTxDetails(), `type` is null and `to` / `amount` / `token` are empty. */
   getTransactions(): V2Transaction[] {
     return this.transactions;
+  }
+
+  /** Addresses this account has paid (tracked sends with a recorded recipient), oldest duplicates included. */
+  getPastRecipients(): string[] {
+    return this.pastRecipients;
+  }
+
+  /** Whether the tracked-transaction list was read this turn (false: the list is unknown, not empty). */
+  transactionsRead(): boolean {
+    return this.txListRead;
+  }
+
+  /**
+   * Adds the details the app saved for each tracked transaction (amount, token, recipient, kind:
+   * portfolio/records.ts, the same rows the History screen shows), once per turn and only when a reply
+   * needs them. A row without saved details keeps `type` null and no `to`.
+   */
+  async loadTxDetails(): Promise<void> {
+    const storage = this.platform?.storage;
+    if (this.txDetailsLoaded || !storage) return;
+    this.txDetailsLoaded = true;
+    this.transactions = (await buildRecords(this.trackedRows, [], (key) => storage.get<unknown>(key))).map(toV2Transaction);
   }
 
   getSchedules(): V2Schedule[] {

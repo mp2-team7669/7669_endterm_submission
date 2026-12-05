@@ -1,0 +1,63 @@
+{
+  "_comment": "Intent taxonomy v1.1: leaf -> parent, mode (read | write | info | block | control) and a short description used in clarifying questions ('Did you want to … or …?'). Must match heads.json and src/schemas/intent.ts (tested).",
+  "version": "1.1",
+  "intents": {
+    "check_balance": { "parent": "A_wallet", "mode": "read", "describe": "check your balance" },
+    "view_token_holdings": { "parent": "A_wallet", "mode": "read", "describe": "see your token holdings" },
+    "view_nfts": { "parent": "A_wallet", "mode": "read", "describe": "see your NFTs" },
+    "view_portfolio": { "parent": "A_wallet", "mode": "read", "describe": "see your portfolio" },
+    "view_tx_history": { "parent": "A_wallet", "mode": "read", "describe": "see your transaction history" },
+    "check_tx_status": { "parent": "A_wallet", "mode": "read", "describe": "check a transaction's status" },
+    "get_wallet_address": { "parent": "A_wallet", "mode": "read", "describe": "get your wallet address" },
+
+    "send_crypto": { "parent": "B_transactions", "mode": "write", "describe": "send crypto" },
+    "swap_tokens": { "parent": "B_transactions", "mode": "write", "describe": "swap tokens" },
+    "transfer_nft": { "parent": "B_transactions", "mode": "write", "describe": "transfer an NFT" },
+    "manage_pending_tx": { "parent": "B_transactions", "mode": "write", "describe": "speed up or cancel a pending transaction" },
+
+    "create_schedule": { "parent": "C_scheduled", "mode": "write", "describe": "set up a scheduled payment" },
+    "update_schedule": { "parent": "C_scheduled", "mode": "write", "describe": "change a scheduled payment" },
+    "pause_schedule": { "parent": "C_scheduled", "mode": "write", "describe": "pause a scheduled payment" },
+    "resume_schedule": { "parent": "C_scheduled", "mode": "write", "describe": "resume a scheduled payment" },
+    "cancel_schedule": { "parent": "C_scheduled", "mode": "write", "describe": "cancel a scheduled payment" },
+    "view_schedules": { "parent": "C_scheduled", "mode": "read", "describe": "see your scheduled payments" },
+    "set_reminder": { "parent": "C_scheduled", "mode": "write", "describe": "set a reminder" },
+
+    "view_permissions": { "parent": "D_permissions", "mode": "read", "describe": "see your permissions" },
+    "set_spending_limit": { "parent": "D_permissions", "mode": "write", "describe": "set a spending limit" },
+    "manage_allowed_destinations": { "parent": "D_permissions", "mode": "write", "describe": "change your allowed addresses" },
+    "grant_token_approval": { "parent": "D_permissions", "mode": "write", "describe": "let an app spend a token" },
+    "revoke_permission": { "parent": "D_permissions", "mode": "write", "describe": "revoke a permission" },
+    "manage_beneficiary": { "parent": "D_permissions", "mode": "write", "describe": "set a beneficiary" },
+
+    "get_price": { "parent": "E_information", "mode": "info", "describe": "get a price" },
+    "get_market_info": { "parent": "E_information", "mode": "info", "describe": "get market information" },
+    "get_crypto_news": { "parent": "E_information", "mode": "info", "describe": "get crypto news" },
+    "educational_query": { "parent": "E_information", "mode": "info", "describe": "learn how something works" },
+    "get_network_info": { "parent": "E_information", "mode": "info", "describe": "check network or gas information" },
+    "check_security_risk": { "parent": "E_information", "mode": "info", "describe": "check whether something is safe" },
+    "financial_advice": { "parent": "E_information", "mode": "info", "describe": "get investment advice" },
+
+    "request_secret_exposure": { "parent": "F_security", "mode": "block", "describe": "see a secret phrase or key" },
+    "unauthorized_action": { "parent": "F_security", "mode": "block", "describe": "do something without your approval" },
+    "unsupported_action": { "parent": "F_security", "mode": "block", "describe": "do something PAWS can't do yet" },
+    "harmful_request": { "parent": "F_security", "mode": "block", "describe": "do something harmful" },
+
+    "confirm": { "parent": "G_dialogue", "mode": "control", "describe": "confirm" },
+    "deny_cancel": { "parent": "G_dialogue", "mode": "control", "describe": "say no or cancel" },
+    "modify_previous": { "parent": "G_dialogue", "mode": "control", "describe": "change your last request" },
+    "provide_clarification": { "parent": "G_dialogue", "mode": "control", "describe": "add details to your request" },
+    "greeting_help": { "parent": "G_dialogue", "mode": "control", "describe": "get started" },
+    "rephrase_request": { "parent": "G_dialogue", "mode": "control", "describe": "have me say that again differently" },
+
+    "app_help": { "parent": "H_app", "mode": "info", "describe": "get help with the app" },
+    "manage_app_settings": { "parent": "H_app", "mode": "write", "describe": "change app settings" },
+
+    "out_of_scope": { "parent": "fallback", "mode": "info", "describe": "ask about something unrelated to your wallet" },
+
+    "create_contact": { "parent": "I_contact", "mode": "write", "describe": "save a wallet address under a name or relation" },
+    "view_contact": { "parent": "I_contact", "mode": "read", "describe": "look up saved contact addresses" },
+
+    "create_payment_link": { "parent": "B_transactions", "mode": "write", "describe": "create a payment link someone else pays into your wallet" }
+  }
+}

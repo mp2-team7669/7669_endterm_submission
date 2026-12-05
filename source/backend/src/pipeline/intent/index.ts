@@ -8,7 +8,7 @@
  *   slotsForTask             ../slots/     slot filling, needs_info questions
  */
 export { MAX_INPUT_CHARS, classifyIntent, configureIntent } from "./classify";
-export { ASSET_FILES, nodeAssetSource, urlAssetSource, type AssetSource } from "./assets";
+export { ASSET_FILES, nodeAssetSource, onceJson, urlAssetSource, type AssetSource } from "./assets";
 export { type Decision, type ModelStatus } from "./decision";
 export { type EncoderOptions } from "./encoder";
 export { IntentModel, getIntentModel, type Classification } from "./model";

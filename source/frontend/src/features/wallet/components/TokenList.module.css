@@ -1,0 +1,189 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-3) var(--space-5) var(--space-2);
+}
+
+.networks {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-teal);
+  font-size: var(--text-lg);
+}
+
+.networks:hover {
+  text-decoration: underline;
+}
+
+.period {
+  display: inline-flex;
+  gap: var(--space-1);
+  font-size: var(--text-lg);
+}
+
+/* Total P&L: a fixed footer under the scrolling rows. */
+.total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  border-top: 1px solid var(--color-border);
+  font-size: calc(var(--text-lg) - 1pt);
+  font-weight: 600;
+}
+
+.none {
+  color: var(--color-text-muted);
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-2);
+  list-style: none;
+  overflow-y: auto;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: calc(var(--text-lg) - 1pt);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.name > span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.network {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.amount {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 7.5em; /* amounts line up from row to row */
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nothing to show (real wallets' 24h column has no prices): collapse, so the amount sits on the right. */
+.value:empty {
+  min-width: 0;
+}
+
+/* P&L second line: "est." then the %, ending on the amount's right edge. */
+.pct {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.est {
+  font-size: 0.8em;
+  color: var(--color-text-muted);
+}
+
+.empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.emptyBody {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+/* Compact (side menu open): name and amount only. */
+:global([data-compact="true"]) .period,
+:global([data-compact="true"]) .total,
+:global([data-compact="true"]) .value {
+  display: none;
+}
+
+:global([data-compact="true"]) .row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* Phone (Home › Tokens): 44 px controls, 16 px gutters, the card's rounded corners. */
+:global(:root[data-phone]) .card {
+  border-radius: 16px;
+}
+
+:global(:root[data-phone]) .header {
+  padding: 4px 16px 0;
+}
+
+:global(:root[data-phone]) .networks {
+  min-height: 44px;
+}
+
+:global(:root[data-phone]) .rows {
+  padding: 0 16px 8px;
+}
+
+:global(:root[data-phone]) .row {
+  min-height: 56px;
+}

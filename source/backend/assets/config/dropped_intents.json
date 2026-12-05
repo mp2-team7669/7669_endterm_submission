@@ -1,0 +1,4 @@
+{
+  "_comment": "Labels the trained heads still have but the app no longer predicts (decision.ts dropLabels). harmful_request: Anirudh 2026-11-26, goal 261126-intent-mask; Prompt Guard and the main model's rules handle it. Delete this file at the next retraining (docs/decisions-pending.md).",
+  "dropped_intents": ["harmful_request"]
+}

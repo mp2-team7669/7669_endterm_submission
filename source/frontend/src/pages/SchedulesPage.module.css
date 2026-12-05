@@ -1,0 +1,11 @@
+/* Left column: one menu frame (heading first), the Agent account, the new-payment form and the list as cards in it. */
+.column {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The list is a card inside the scrolling frame: it grows with its rows instead of scrolling on its own. */
+.column > .list {
+  flex: none;
+  overflow: visible;
+}

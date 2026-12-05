@@ -55,6 +55,32 @@ export function urlAssetSource(base: string, fetchFn: typeof fetch = fetch): Ass
   };
 }
 
+/**
+ * The same source, with the JSON files in `shared` read and parsed once (several callers read them: the tokenizer by
+ * the intent model and by the app's word lists). Each caller gets its own copy, so none can change another's; a
+ * failed read is not kept. Other files, and every binary file (the ONNX models), pass through unchanged.
+ */
+export function onceJson(source: AssetSource, shared: readonly string[]): AssetSource {
+  const cache = new Map<string, Promise<unknown>>();
+  return {
+    label: source.label,
+    json(name) {
+      if (!shared.includes(name)) return source.json(name);
+      let p = cache.get(name);
+      if (!p) {
+        const started = source.json(name);
+        p = started;
+        cache.set(name, started);
+        started.catch(() => {
+          if (cache.get(name) === started) cache.delete(name);
+        });
+      }
+      return p.then((v) => structuredClone(v));
+    },
+    bytes: (name) => source.bytes(name),
+  };
+}
+
 export const ASSET_FILES = {
   encoder: "models/encoder.onnx",
   tokenizer: "models/tokenizer.json",

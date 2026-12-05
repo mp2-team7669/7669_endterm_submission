@@ -1,0 +1,73 @@
+/* The side menu (when open) sits left of everything, header included; the content shifts right. */
+.page {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  min-height: calc(640 * var(--u));
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--color-bg);
+  /* Base size for anything without its own font-size; scales with the window like the rest. */
+  font-size: var(--text-xs);
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Figma: 16px gutter, 24px page padding. Each page sets its own columns. */
+.main {
+  display: grid;
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-6);
+  position: relative;
+}
+
+/* Divider between the page and Mittens: sits in the gutter at (1 - mittens share) of the columns. */
+.splitHandle {
+  position: absolute;
+  top: var(--space-6);
+  bottom: var(--space-6);
+  left: calc(var(--space-6) + (100% - 2 * var(--space-6) - var(--space-4)) * (100 - var(--mittens-pct)) / 100 + var(--space-4) / 2 - 6px);
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: var(--radius-sm);
+}
+
+.splitHandle::after {
+  content: "";
+  position: absolute;
+  inset: 0 5px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background var(--transition-fast);
+}
+
+.splitHandle:hover::after,
+.splitHandle:focus-visible::after {
+  background: var(--color-primary);
+}
+
+@media (max-width: 960px) {
+  .page {
+    height: auto;
+    min-height: 100dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .main {
+    grid-template-columns: 1fr !important;
+  }
+
+  .splitHandle {
+    display: none;
+  }
+}

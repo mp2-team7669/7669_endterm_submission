@@ -1,0 +1,235 @@
+{
+  "protocol": 1,
+  "terms": {
+    "peg": {
+      "gwei_per_1k_in": 30,
+      "gwei_per_1k_out": 170,
+      "session_fee_gwei": 50
+    },
+    "context_lengths": {
+      "glm-5.3-flash": 1048576,
+      "qwen3.6-35b-a3b-fp8": 262144
+    },
+    "reserve_margin_tokens": 16,
+    "prompt_margin_tokens": 1024
+  },
+  "source": "zkapi_payment.zk_billing, request_charge",
+  "cases": [
+    {
+      "name": "usage, rounded up",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 27,
+          "completion_tokens": 91
+        }
+      },
+      "released": true,
+      "charge_gwei": 17
+    },
+    {
+      "name": "usage at max_tokens",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 22,
+          "completion_tokens": 600
+        }
+      },
+      "released": true,
+      "charge_gwei": 103
+    },
+    {
+      "name": "exact thousand",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 0
+        }
+      },
+      "released": true,
+      "charge_gwei": 30
+    },
+    {
+      "name": "zero usage",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0
+        }
+      },
+      "released": true,
+      "charge_gwei": 0
+    },
+    {
+      "name": "cached tokens bill at the input rate",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 10,
+          "prompt_tokens_details": {
+            "cached_tokens": 60
+          }
+        }
+      },
+      "released": true,
+      "charge_gwei": 5
+    },
+    {
+      "name": "usage above the request's worst case",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {
+          "prompt_tokens": 10000000,
+          "completion_tokens": 0
+        }
+      },
+      "released": true,
+      "charge_gwei": 434
+    },
+    {
+      "name": "usage without counts",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "usage": {}
+      },
+      "released": true,
+      "charge_gwei": 434
+    },
+    {
+      "name": "provider refusal 429",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "error_status": 429
+      },
+      "released": true,
+      "charge_gwei": 0
+    },
+    {
+      "name": "provider 4xx after release",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "error_status": 400
+      },
+      "released": true,
+      "charge_gwei": 0
+    },
+    {
+      "name": "provider 500 after release",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "error_status": 500
+      },
+      "released": true,
+      "charge_gwei": 434
+    },
+    {
+      "name": "provider 500 before release",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "error_status": 500
+      },
+      "released": false,
+      "charge_gwei": 0
+    },
+    {
+      "name": "stream reset frame",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "refused": "rst_stream"
+      },
+      "released": true,
+      "charge_gwei": 0
+    },
+    {
+      "name": "flat (image) settlement on a chat connection",
+      "request": {
+        "kind": "chat",
+        "model": "glm-5.3-flash",
+        "max_tokens": 2000,
+        "body_len": 2000
+      },
+      "worst_case_gwei": 434,
+      "usage_frame": {
+        "flat": true
+      },
+      "released": true,
+      "charge_gwei": 434
+    }
+  ]
+}

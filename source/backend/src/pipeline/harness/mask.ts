@@ -38,6 +38,7 @@ import swapConfig from "../../swap/sepolia.json";
 import type { MaskedText, RecipientLabel } from "../../schemas/harness";
 import { canonical, VAULT_REF_IN_TEXT, type EntityVault, type RefType } from "./entities";
 import { findNameSpans, namesNoOne, type NameSources } from "./names";
+import { isLinkWord } from "./linkWord";
 
 /** Token symbols shown to the model as they are. */
 export const VERIFIED_TOKENS: ReadonlySet<string> = new Set(
@@ -374,7 +375,7 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     if (s < 0 || e > raw.length || s >= e) continue;
     const text = raw.slice(s, e);
     if ((ent.type === "AMT" || ent.type === "TIME") && !standsAlone(outside, s, e)) continue;
-    if (ent.type === "TOKEN" && !onSlotEdges(outside, s, e)) continue;
+    if (ent.type === "TOKEN" && (!onSlotEdges(outside, s, e) || isLinkWord(raw, s, e))) continue;
     const rep = maskEntity(ent.type, text, ctx);
     if (rep !== null) claim(s, e, RANK.entity, () => rep);
   }
@@ -383,6 +384,7 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     if (t.start < 0 || t.end > raw.length || t.start >= t.end) continue;
     if (!onSlotEdges(outside, t.start, t.end)) continue;
     const text = raw.slice(t.start, t.end);
+    if (isLinkWord(raw, t.start, t.end)) continue;
     claim(t.start, t.end, RANK.entity, () => refOrSlot(text, "TOKEN", vault));
   }
 

@@ -1,0 +1,544 @@
+/* Figma "Connected apps". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+.disconnectAll {
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--color-negative);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-negative);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.disconnectAll:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-negative) 8%, transparent);
+}
+
+.disconnectAll:disabled {
+  opacity: 0.4;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+/* The whole row toggles the details. */
+.row:hover {
+  background: var(--color-tile-hover);
+}
+
+.card[data-open="true"] .row {
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+/* Square logo image cropped to a circle (Figma). */
+.logo {
+  display: block;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.nameBlock {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.name {
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.status[data-connected="true"] {
+  color: var(--color-accent-teal);
+}
+
+.network {
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+.disconnect,
+.connect {
+  min-width: calc(120 * var(--u));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.disconnect {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.disconnect:hover {
+  border-color: var(--color-text);
+}
+
+.connect {
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.connect:hover {
+  background: var(--color-primary-hover);
+}
+
+.chevron {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  transition: transform var(--transition-fast);
+}
+
+.chevron:hover {
+  background: var(--color-tile-hover);
+}
+
+.chevron[aria-expanded="true"] {
+  transform: rotate(180deg);
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--color-border-strong);
+  font-size: var(--text-md);
+}
+
+.detailsTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.visit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-orange);
+  font-size: var(--text-md);
+}
+
+.visit:hover {
+  text-decoration: underline;
+}
+
+.networkField {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.fieldLabel {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.selectWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.selectWrap select {
+  appearance: none;
+  padding: var(--space-2) calc(36 * var(--u)) var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.selectWrap svg {
+  position: absolute;
+  right: var(--space-3);
+  pointer-events: none;
+}
+
+.permissions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.add {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-md);
+}
+
+.add:hover {
+  text-decoration: underline;
+}
+
+/* ---- Dialogs ---- */
+.dialogActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.dialogCancel,
+.dialogConfirm,
+.primary {
+  height: calc(48 * var(--u));
+  min-height: 34px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.dialogCancel,
+.primary {
+  border: 0;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.dialogCancel:hover,
+.primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.primary:disabled {
+  opacity: 0.45;
+}
+
+.dialogConfirm {
+  border: 1.5px solid var(--color-negative);
+  background: transparent;
+  color: var(--color-negative);
+}
+
+.linkField input {
+  width: 100%;
+  height: calc(52 * var(--u));
+  min-height: 34px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+}
+
+.linkField input:focus {
+  border-color: var(--color-primary);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* Narrow column (side menu open): stack the network under the name. */
+:global([data-menu-open="true"]) .row {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+:global([data-menu-open="true"]) .network {
+  display: none;
+}
+
+/* ---- Phone (Figma "Phone / Connected apps"): 370 px column, 56 px nav bar, cards with the network + action on a second row. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+  margin-bottom: 4px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .title {
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+}
+
+:global(:root[data-phone]) .list {
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .card {
+  border: 0;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .row {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas: "logo name chev" "net net btn";
+  gap: 16px;
+  padding: 16px;
+  border-radius: 12px;
+}
+
+:global(:root[data-phone]) .row:hover {
+  background: transparent;
+}
+
+/* Closed: one compact row (logo, name and status, chevron); the network and Disconnect / Connect come with the details. */
+:global(:root[data-phone]) .card:not([data-open="true"]) .row {
+  grid-template-areas: "logo name chev";
+  padding: 12px 16px;
+}
+
+:global(:root[data-phone]) .card:not([data-open="true"]) .row > .network,
+:global(:root[data-phone]) .card:not([data-open="true"]) .row > .disconnect,
+:global(:root[data-phone]) .card:not([data-open="true"]) .row > .connect {
+  display: none;
+}
+
+:global(:root[data-phone]) .logo {
+  grid-area: logo;
+  align-self: start;
+  width: 40px;
+  height: 40px;
+}
+
+:global(:root[data-phone]) .nameBlock {
+  grid-area: name;
+  gap: 3px;
+}
+
+:global(:root[data-phone]) .name {
+  color: var(--paws-text);
+  font: 600 19px/26px var(--paws-font);
+}
+
+:global(:root[data-phone]) .status {
+  gap: 10px;
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .status[data-connected="true"] {
+  color: var(--paws-success);
+}
+
+:global(:root[data-phone]) .network {
+  grid-area: net;
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+  text-overflow: ellipsis;
+}
+
+:global(:root[data-phone]) .disconnect,
+:global(:root[data-phone]) .connect {
+  grid-area: btn;
+  width: 144px;
+  height: 52px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .disconnect {
+  border: 1px solid var(--paws-border);
+  background: var(--paws-bg);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .connect {
+  border-color: var(--paws-primary);
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+:global(:root[data-phone]) .chevron {
+  grid-area: chev;
+  align-self: start;
+  width: 44px;
+  height: 44px;
+  justify-self: end;
+  margin: -4px -8px 0 0;
+  color: var(--paws-primary);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .chevron svg,
+:global(:root[data-phone]) .add svg,
+:global(:root[data-phone]) .visit svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+:global(:root[data-phone]) .details {
+  gap: 16px;
+  padding: 16px;
+  border-top-color: var(--paws-border);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .detailsTop {
+  flex-wrap: wrap;
+}
+
+:global(:root[data-phone]) .visit,
+:global(:root[data-phone]) .fieldLabel,
+:global(:root[data-phone]) .selectWrap select {
+  font-size: 16px;
+}
+
+:global(:root[data-phone]) .selectWrap select {
+  min-height: 44px;
+  padding: 0 36px 0 12px;
+  border-color: var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .add,
+:global(:root[data-phone]) .disconnectAll {
+  justify-content: center;
+  align-self: stretch;
+  gap: 8px;
+  height: 52px;
+  padding: 0 8px;
+  border: 1px solid var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-bg);
+  color: var(--paws-danger);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .add {
+  margin-top: 0;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .add:hover {
+  text-decoration: none;
+}

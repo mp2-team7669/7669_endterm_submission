@@ -1,0 +1,34 @@
+# @pipeline zkapi-payment
+# The ZKRoutstr-API client: a zkAPI note wallet (zkAPI's own wallet core, zkapi-browser, and its Groth16 prover)
+# that pays a routstr-confidential node per chat. Built against Server/zkapi, fetched by Server/fetch.sh.
+[package]
+name = "zkroutstr-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "zkroutstr"
+path = "src/main.rs"
+
+[dependencies]
+zkapi-browser = { path = "../Server/zkapi/protocol/rust/crates/zkapi-browser" }
+zkapi-core = { path = "../Server/zkapi/protocol/rust/crates/zkapi-core" }
+zkapi-types = { path = "../Server/zkapi/protocol/rust/crates/zkapi-types" }
+# The deployment is a single-party dev setup (README.md, honest limits): the prover must accept it.
+zkapi-proof = { path = "../Server/zkapi/protocol/rust/crates/zkapi-proof", features = ["dev-setup"] }
+# The vault calldata of exits, from serverd's own encoder (as zkAPI's acceptance wallet uses it).
+zkapi-serverd = { path = "../Server/zkapi/crates/zkapi-serverd" }
+alloy = { version = "1", features = ["full"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+anyhow = "1.0"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+hex = "0.4"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1.41", features = ["full"] }

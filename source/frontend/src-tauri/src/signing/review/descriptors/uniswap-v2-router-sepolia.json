@@ -1,0 +1,121 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LedgerHQ/clear-signing-erc7730-registry/master/specs/erc7730-v1.schema.json",
+  "context": {
+    "id": "Uniswap V2 Router02",
+    "contract": {
+      "deployments": [
+        { "chainId": 11155111, "address": "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3" },
+        { "chainId": 11155111, "address": "0xC532a74256D3Db42D0Bf7a0400fEFDbad7694008" },
+        { "chainId": 11155111, "address": "0xeaBcE3E74EF41FB40024a21Cc2ee2F5dDc615791" }
+      ]
+    }
+  },
+  "metadata": {
+    "owner": "Uniswap V2 & Fork Routers",
+    "info": { "legalName": "V2 Router" }
+  },
+  "display": {
+    "formats": {
+      "swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)": {
+        "intent": "Swap tokens",
+        "fields": [
+          {
+            "path": "amountIn",
+            "label": "You pay",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "path[0]" }
+          },
+          {
+            "path": "amountOutMin",
+            "label": "You receive at least",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "path[-1]" }
+          },
+          {
+            "path": "to",
+            "label": "Paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "deadline",
+            "label": "Expires at",
+            "format": "date",
+            "params": { "encoding": "timestamp" }
+          },
+          {
+            "path": "path",
+            "label": "Swap path",
+            "format": "raw"
+          }
+        ]
+      },
+      "swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline)": {
+        "intent": "Swap ETH for tokens",
+        "fields": [
+          {
+            "path": "@.value",
+            "label": "You pay",
+            "format": "amount"
+          },
+          {
+            "path": "amountOutMin",
+            "label": "You receive at least",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "path[-1]" }
+          },
+          {
+            "path": "to",
+            "label": "Paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "deadline",
+            "label": "Expires at",
+            "format": "date",
+            "params": { "encoding": "timestamp" }
+          },
+          {
+            "path": "path",
+            "label": "Swap path",
+            "format": "raw"
+          }
+        ]
+      },
+      "swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)": {
+        "intent": "Swap tokens for ETH",
+        "fields": [
+          {
+            "path": "amountIn",
+            "label": "You pay",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "path[0]" }
+          },
+          {
+            "path": "amountOutMin",
+            "label": "You receive at least",
+            "format": "amount"
+          },
+          {
+            "path": "to",
+            "label": "Paid out to",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "deadline",
+            "label": "Expires at",
+            "format": "date",
+            "params": { "encoding": "timestamp" }
+          },
+          {
+            "path": "path",
+            "label": "Swap path",
+            "format": "raw"
+          }
+        ]
+      }
+    }
+  }
+}

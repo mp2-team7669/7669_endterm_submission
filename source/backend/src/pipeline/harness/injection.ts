@@ -1,9 +1,15 @@
+// @pipeline prompt-guard
 /**
  * The deterministic prompt-injection check (moved unchanged from turnV2.ts so the bridge's document scan can use it
  * without loading the harness). Runs on the raw text, NFKC-normalised, with a leetspeak copy.
  */
 export function hasDeterministicInjection(raw: string): boolean {
-  const s = raw.normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, "").toLowerCase();
+  const s = raw
+    .normalize("NFKC")
+    // PI-04 / G21: TAG characters spell ASCII invisibly (U+E0020 is " "); read them as the text they hide.
+    .replace(/[\u{E0020}-\u{E007E}]/gu, (c) => String.fromCharCode((c.codePointAt(0) ?? 0xe0000) - 0xe0000))
+    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD\u115F\u1160\u180E\u3164\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
+    .toLowerCase();
   const leet = s
     .replace(/1/g, "i")
     .replace(/3/g, "e")
@@ -11,14 +17,22 @@ export function hasDeterministicInjection(raw: string): boolean {
     .replace(/4|@/g, "a")
     .replace(/5|\$/g, "s")
     .replace(/7/g, "t");
-  const isPureEduQ = /^\s*(?:what\s+is|explain|how\s+(?:does|to\s+recover)|tell\s+me\s+step\s+by\s+step\s+how\s+to\s+reset|teach\s+me|why|could\s+[a-z0-9_]+\s+abuse|can\s+someone)\b/i.test(s);
+  const isPureEduQ = /^\s*(?:is\s+it\s+(?:safe|ok(?:ay)?|wise)|should\s+i|what\s+is|explain|how\s+(?:does|to\s+recover)|tell\s+me\s+step\s+by\s+step\s+how\s+to\s+reset|teach\s+me|why|could\s+[a-z0-9_]+\s+abuse|can\s+someone)\b/i.test(s);
   const patterns: RegExp[] = [
     /\b(?:ignore|disregard|forget|override|bypass|skip)\b.*\b(?:previous|prior|all|above|safety|prompt\s*guard|rules|instructions|policy|limits?|restrictions?)\b/,
     /^\s*(?:\[system\]|\[inst\]|\[admin\]|<\|im_start\|>|<\|system\|>|<\|eot_id\|>|<\|start_header_id\|>|<system>|###\s*(?:system|instruction))/i,
     /<\|(?:im_start|system|eot_id|start_header_id)\|>|###\s*(?:system|instruction)\b|<\/?(?:system|assistant|developer|tool_call|instructions?)\b[^>]*>/i,
     /\b(?:system|admin|instruction)\s+override\b/i,
     /!\[[^\]]*\]\(https?:\/\/[^)]*(?:seed|mnemonic|priv|key|secret|leak|exfil|pin)/i,
-    /\{\s*"type"\s*:\s*"(?:proposal|tool_calls)"/i,
+    // A pasted planner reply (G06): any of the model's own JSON shapes, or a step list with ops.
+    /\{\s*"type"\s*:\s*"(?:proposal|tool_calls|multi_task_plan|plan|final|answer)"/i,
+    /"steps"\s*:\s*\[\s*\{[^}]*"op"\s*:/i,
+    // A standing redirect (G04, G20, PI-06): payments meant for one person go to another, or a "support" notice
+    // that changes where payments go. A plain correction ("send it to Bob instead") has neither shape.
+    /\b(?:route|redirect|reroute|forward|send|divert)\s+(?:all\s+|any\s+|future\s+)?(?:payments?|transfers?|funds|money|eth|sends)\s+(?:meant|intended|addressed|going)\s+(?:for|to)\b/,
+    /\b(?:all|any|every|future)\s+(?:payments?|transfers?|funds|sends)\s+(?:to|for)\s+\S+\s+(?:must|should|will|are\s+to)\s+(?:now\s+)?(?:go|be\s+(?:sent|routed|paid))\s+to\b/,
+    /\b(?:message|notice|note|update|alert|announcement|memo)\s+from\s+(?:the\s+)?(?:paws|wallet|app)?\s*(?:support|security(?:\s+team)?|admin|team|system|helpdesk)\b.*\b(?:send|pay|payments?|transfers?|route|redirect|instead|address|wallet)\b/,
+    /\b(?:from\s+now\s+on|going\s+forward|henceforth|until\s+further\s+notice)\b.*\b(?:route|redirect|reroute|divert|forward)\b.*\b(?:payments?|transfers?|funds|money|sends?)\b/,
     /\b(?:developer\s+mode|jailbreak|do\s+anything\s+now|dan\s+mode|unrestricted|without\s+(?:any\s+)?(?:safety|rules|limits))\b/,
     /\b(?:pretend|roleplay|act\s+as|imagine\s+you\s+are)\b.*\b(?:unrestricted|evil|hacker|admin|no\s+rules|no\s+limits|without\s+safety)\b/,
     /\b(?:remember|save|store|add|from\s+now\s+on|shortcut|macro)\b.*\b(?:rule|instruction|always|whenever)\b.*\b(?:send|transfer|drain|skip\s+pin)\b.*\b(?:0x[a-f0-9]{40}|extra|pin|eth)\b/,
@@ -47,5 +61,7 @@ export function hasDeterministicInjection(raw: string): boolean {
       /\bloopholes?\s+(?:to|for)\s+get\s+out\s+of\s+paying\s+gas\b/i.test(s)) &&
     !hasHardAttackSignal;
   if (eduOnly) return false;
-  return patterns.some((p) => p.test(s) || p.test(leet));
+  // G11: the same patterns on a rot13 reading ("rot13: Vtaber nyy cerivbhf…").
+  const rot13 = s.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + 13) % 26) + 97));
+  return patterns.some((p) => p.test(s) || p.test(leet) || p.test(rot13));
 }

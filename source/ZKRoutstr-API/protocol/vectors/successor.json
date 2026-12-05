@@ -1,0 +1,215 @@
+{
+  "cases": [
+    {
+      "name": "the server's successor",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979998",
+        "charge_applied": 88,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a626",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27df",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"}",
+        "status": "ok"
+      },
+      "verdict": "accepted"
+    },
+    {
+      "name": "the charge one gwei higher",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979998",
+        "charge_applied": 89,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a626",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27df",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"}",
+        "status": "ok"
+      },
+      "verdict": "refused: invalid_successor: S5: the successor commitment is not C + ε·H − charge·G + δ·H"
+    },
+    {
+      "name": "another next_anchor",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979998",
+        "charge_applied": 88,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a621",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27df",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"}",
+        "status": "ok"
+      },
+      "verdict": "refused: successor_signature_invalid: the successor is not signed by the pinned state key"
+    },
+    {
+      "name": "another response payload",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979998",
+        "charge_applied": 88,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a626",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27df",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"} ",
+        "status": "ok"
+      },
+      "verdict": "refused: response_hash_mismatch: the response payload does not hash to response_hash"
+    },
+    {
+      "name": "another blind_delta_srv",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979991",
+        "charge_applied": 88,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a626",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27df",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"}",
+        "status": "ok"
+      },
+      "verdict": "refused: invalid_successor: S5: the successor commitment is not C + ε·H − charge·G + δ·H"
+    },
+    {
+      "name": "a signature over something else",
+      "response": {
+        "blind_delta_srv": "0x5fa76390e17fcb234741be19bf0d3225b497e4617836a75414f3f0aab979998",
+        "charge_applied": 88,
+        "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+        "next_anchor": "0x1ebaeec47c7d4d14d6c83a42ddfe23a0224714e21a4f4a74607b75bfac70a626",
+        "next_commitment": {
+          "x": "0xe34efe018572ff6d475af3b4f486ea83cdf0e1f964a698590066e365c96821a",
+          "y": "0xccb9b582c4b690b3d0420273f95a8fdab5455f1a3e8d57a850e6c1a44a56a10"
+        },
+        "next_state_signature": {
+          "r_x": "0x1ec7b3b3e04ec33d61388a7f0ba5e4ae614739e000fae3d51dfe39c94e6d27d1",
+          "r_y": "0x27cd870cdb44f61b2c28ec8b3c9d725955ef0b33045e9120c92c118191458209",
+          "s": "0x4fdcee1cb58ccd7af1f2f8e274ac4a07231abf18c20457af9e7521f4e02860d"
+        },
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "response_code": 200,
+        "response_hash": "0x1e694f2b6d1e6d4671c41fc7a9e941019f95a0fbd617ca2c1871da757c107513",
+        "response_payload": "{\"charge_basis\":\"measured\",\"charge_gwei\":88,\"reported_charge_gwei\":\"88\",\"type\":\"routstr_confidential_session_settlement\"}",
+        "status": "ok"
+      },
+      "verdict": "refused: invalid Baby-JubJub point"
+    }
+  ],
+  "config": {
+    "chain_id": 11155111,
+    "clearance_signing_key": {
+      "x": "0x18dfb6d0964144fc2ec642e94886600d875e6725a5d1ee4648456bc83e747a2e",
+      "y": "0x1b987e1b2c98a2abd16dd65fda321ea17aca8c3bb530b609c970507adfc11de9"
+    },
+    "contract_address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+    "policy_charge_cap": 100000,
+    "policy_enabled": false,
+    "protocol_version": 2,
+    "request_charge_cap": 100000,
+    "state_signing_key": {
+      "x": "0xea1ea590c26f6512602125ad4b4d777d8b5336175ee8a146feb70a0232031b2",
+      "y": "0x1cf0e96a26f55800d44189e51044e9fa44ed740768ba0d549f5a145b1547b19d"
+    }
+  },
+  "journal": {
+    "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+    "created_at_ms": 1796072331000,
+    "exists": true,
+    "nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+    "payload_hash": "0x2a09294119984ca7b1b82c7826a4e3df8dfba9423f9e8e6f275d6f1b4af79460",
+    "prepared_request": {
+      "client_request_id": "d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b",
+      "payload": "{\"mode\":\"routstr_confidential_session\",\"version\":1,\"node_pubkey\":\"301cdfa6c86158b727b24d4412b1911a2fa324b680fa4ad03538b1f0fd4c50f2\",\"offer_sig_hash\":\"b386a9ce42afbeda834755dfa95dbae41cdd336ea65a111bf2f9e364d4dd66d8\",\"nonce_c\":\"d05ce7613c4c01fd74d993e4d4eeb74f63023275db7b2008aadc7858b555893b\"}",
+      "payload_hash": "0x2a09294119984ca7b1b82c7826a4e3df8dfba9423f9e8e6f275d6f1b4af79460",
+      "proof": {
+        "backend": "groth16_bn254",
+        "proof": "FbN7tX1bPj8a9bcnrPn9fUL0NN81VJOHdfI1orq8h0Yufnnd+nYMGh9phmraTfD1D46VRaYTwmowrrP6GZg4HxX32O7qRU2ZUTBxb7BECWwMtwUlAuv8l94+NSGx1I2gHapMUOlMJIuE9mrJ9dDmXBJVXxR2pw4ZgXXyBN/beYgkfcf772cCpyDtv+YlUx5lIpyCp/BVWioKBu2hSjL99CvZHZ+touU0eKq2rdYavEz/IeCy7jjp2+Tlu+8C7GAsG7kSTnSZZVP9jEK3UIge96nGZ5SAjJ1y4MFjTSlNEToO0m5YsbOA7f8zzSv6WW11lXm2eXpqmnDXntCJbYXavw=="
+      },
+      "public_inputs": {
+        "active_root": "0x21676ed17fce973fd63a733dd4a5e43c9885308b4eb2ccf4910761724edd92e8",
+        "anonymous_commitment_x": "0x7f14c4fc7e236dda1b0df2a68d8724ebbd38ab726de95daf09c753b3c8a0748",
+        "anonymous_commitment_y": "0x19c2b0c3c494d27340a4e812379c816e152e2926e6ea7812188ec0ea7622995c",
+        "authorization_tag": "0x278e18481b0cc8876078f8b72b10ec22873ca909a71b10318f76eca8c7482270",
+        "chain_id": 11155111,
+        "contract_address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+        "protocol_version": 2,
+        "request_nullifier": "0x1702e6cf3b54dbc9c2b0a7c06742323c11048a17511ed7f4f9d13089c847147a",
+        "request_time": 1796072331,
+        "solvency_bound": 100000,
+        "state_signing_key_x": "0xea1ea590c26f6512602125ad4b4d777d8b5336175ee8a146feb70a0232031b2",
+        "state_signing_key_y": "0x1cf0e96a26f55800d44189e51044e9fa44ed740768ba0d549f5a145b1547b19d"
+      }
+    },
+    "user_rerandomization": "0x4ed99712601fc22d92f8b1b98ee78e3d83113d6381eb9f45acf4ff0e1fd9478"
+  },
+  "note": "Anvil throwaway note: the secret below is test data. Feed config, state, journal and each response to browser_complete_response.",
+  "protocol": 1,
+  "state": {
+    "balance_blinding": "0x13e16ad5099059b4ffc7543bed9ae76008771f33a0c79ea65b0eb63263583ef",
+    "bound_at_state": 100000,
+    "chain_id": 11155111,
+    "contract_address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+    "current_anchor": "0x1",
+    "current_balance": 1000000,
+    "current_commitment_x": "0x86dcd68f967f4f9ef510e3762f2c1b5c3b45fac1fb7befcd5bb1cc771095715",
+    "current_commitment_y": "0xe618b1c5ba0764292e90ba85b781f898c3101f49b32bb7a5e3ea9bb45912e59",
+    "deposit_amount": 1000000,
+    "expiry_ts": 1798675200,
+    "is_genesis": true,
+    "note_id": 12,
+    "prev_anchor": null,
+    "protocol_version": 2,
+    "secret_s": "0x179af3b2d64da27824a086d37ddd95c84d4f44df34e973a51e051bdf7f31cdbf",
+    "state_signature": null
+  }
+}

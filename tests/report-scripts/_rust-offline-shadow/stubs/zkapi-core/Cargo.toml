@@ -1,0 +1,8 @@
+# Build-only stub (offline audit build). See ../../make-shadow.mjs.
+[package]
+name = "zkapi-core"
+version = "0.2.0"
+edition = "2021"
+[features]
+dev-setup = []
+dev-fixtures = []

@@ -1,0 +1,76 @@
+{
+  "_comment": "Slot schemas per leaf intent (backend/src/pipeline/slots). A required entry that is a list means 'one of these'. Intents not listed have no slots. Money slots (amount, token, recipient, spender) are never defaulted: they come from the user's text or stay missing. Questions: {token} etc. are filled from slots already found.",
+  "intents": {
+    "send_crypto": { "required": ["amount", "token", "recipient"], "optional": ["network"] },
+    "swap_tokens": { "required": ["amount", "from_token", "to_token"], "optional": ["slippage"] },
+    "transfer_nft": { "required": ["nft", "recipient"], "optional": [] },
+    "create_schedule": { "required": ["amount", "token", "recipient", ["start_time", "recurrence"]], "optional": ["count", "end_time"] },
+    "update_schedule": { "required": ["schedule_ref"], "optional": ["amount", "token", "recipient", "start_time", "recurrence"] },
+    "pause_schedule": { "required": ["schedule_ref"], "optional": [] },
+    "resume_schedule": { "required": ["schedule_ref"], "optional": [] },
+    "cancel_schedule": { "required": ["schedule_ref"], "optional": [] },
+    "set_spending_limit": { "required": ["amount", "token", "period"], "optional": [] },
+    "grant_token_approval": { "required": ["token", "spender", "amount"], "optional": [] },
+    "revoke_permission": { "required": ["target"], "optional": ["token"] },
+    "manage_allowed_destinations": { "required": ["action", "address"], "optional": ["label"] },
+    "manage_beneficiary": { "required": ["action", "address"], "optional": [] },
+    "get_price": { "required": ["token"], "optional": ["fiat"] },
+    "check_tx_status": { "required": [], "optional": ["tx_hash"] },
+    "set_reminder": { "required": ["time", "message"], "optional": [] },
+    "check_balance": { "required": [], "optional": ["token"] },
+    "view_token_holdings": { "required": [], "optional": ["token"] }
+  },
+  "questions": {
+    "amount": {
+      "default": "How much?",
+      "send_crypto": "How much {token} should I send?",
+      "create_schedule": "How much {token} should each payment be?",
+      "swap_tokens": "How much {from_token} do you want to swap?",
+      "set_spending_limit": "What should the limit be?",
+      "grant_token_approval": "How much {token} should it be allowed to spend?"
+    },
+    "token": {
+      "default": "Which token?",
+      "send_crypto": "Which token should I send?",
+      "create_schedule": "Which token should the payments be in?",
+      "get_price": "Which token's price do you want?"
+    },
+    "recipient": { "default": "Who should receive it? An address, an ENS name or a contact." },
+    "from_token": { "default": "Which token do you want to swap from?" },
+    "to_token": { "default": "Which token do you want to receive?" },
+    "nft": { "default": "Which NFT? Give the collection and the token ID (like #1234)." },
+    "start_time|recurrence": { "default": "When should it run, and how often?" },
+    "schedule_ref": { "default": "Which schedule do you mean?" },
+    "period": { "default": "Per day, per week or per month?" },
+    "spender": { "default": "Which app or address should be allowed to spend it?" },
+    "target": { "default": "What should I revoke? The app, address or permission." },
+    "action": { "default": "Should I add it or remove it?" },
+    "address": { "default": "What is the address or ENS name?" },
+    "time": { "default": "When should I remind you?" },
+    "message": { "default": "What should the reminder say?" }
+  },
+  "conflict": "I found {count} {label}: {list}. Which one did you mean?",
+  "labels": {
+    "amount": "amounts", "token": "tokens", "recipient": "recipients", "from_token": "tokens to swap from",
+    "to_token": "tokens to receive", "nft": "NFTs", "start_time": "start times", "recurrence": "schedules",
+    "schedule_ref": "schedules", "period": "periods", "spender": "spenders", "target": "things to revoke",
+    "address": "addresses", "time": "times", "tx_hash": "transactions", "slippage": "slippage values",
+    "end_time": "end times", "count": "counts", "network": "networks", "fiat": "currencies"
+  },
+  "words": {
+    "determiners": ["my", "the", "a", "an", "our", "your", "this", "that", "these", "those", "his", "her", "their"],
+    "pronouns": ["it", "them", "that", "this", "one", "those", "these", "him", "her", "me"],
+    "generic_refs": ["schedule", "schedules", "payment", "payments", "one", "it", "reminder", "transfer", "recurring"],
+    "phrase_stops": ["to", "from", "for", "on", "at", "by", "with", "every", "now", "today", "please", "pls", "plz", "and", "then", "also", "using", "via", "as", "in"],
+    "networks": ["sepolia", "mainnet", "ethereum", "base", "arbitrum", "optimism", "polygon", "linea", "scroll", "zksync"],
+    "fiat": { "usd": "usd", "dollar": "usd", "dollars": "usd", "eur": "eur", "euro": "eur", "euros": "eur", "gbp": "gbp", "pound": "gbp", "pounds": "gbp", "inr": "inr", "rupee": "inr", "rupees": "inr", "rs": "inr" },
+    "count_units": ["times", "payments", "installments", "instalments"],
+    "end_markers": ["until", "till", "til", "ending", "through"],
+    "unlimited": ["unlimited", "infinite", "max", "maximum", "everything"],
+    "add_actions": ["add", "allow", "whitelist", "trust", "save", "set", "make", "include", "approve"],
+    "remove_actions": ["remove", "delete", "block", "blacklist", "disallow", "untrust", "drop", "exclude"],
+    "swap_receive_verbs": ["buy", "get", "purchase"],
+    "reminder_markers": ["to", "that", "about"],
+    "label_markers": ["as", "called", "named", "label", "labelled", "labeled"]
+  }
+}

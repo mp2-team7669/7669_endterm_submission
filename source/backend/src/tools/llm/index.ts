@@ -21,7 +21,7 @@ export type LlmParent = Exclude<Parent, "F_security" | "fallback" | "I_contact">
  * E_information, but createLlmTools only creates it on turns whose intent allows web search.
  */
 export const LLM_TOOLS_BY_PARENT: Record<LlmParent, readonly LlmToolName[]> = {
-  A_wallet: ["llm.holdingsSummary", "llm.canAfford", "llm.txStatus", "llm.price", "llm.gasLevel"],
+  A_wallet: ["llm.holdingsSummary", "llm.spendingByBucket", "llm.recentActivity", "llm.canAfford", "llm.txStatus", "llm.price", "llm.gasLevel"],
   B_transactions: ["llm.canAfford", "llm.gasLevel", "llm.swapQuote", "llm.recipientInfo", "llm.txStatus", "llm.price"],
   C_scheduled: ["llm.canAfford", "llm.gasLevel", "llm.recipientInfo", "llm.price"],
   D_permissions: ["llm.recipientInfo", "llm.holdingsSummary"],

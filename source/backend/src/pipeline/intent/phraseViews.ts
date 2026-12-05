@@ -98,7 +98,7 @@ const CACHE = new Map<string, readonly string[]>();
  */
 export function hiddenRuns(text: string): { start: number; end: number }[] {
   const groups = chunkGroups(text).filter((g) => g.letters >= HIDDEN_RUN);
-  if (!MAYBE_HIDDEN.test(text)) return groups;
+  if (!maybeHidden(text)) return groups;
   return [...chains(text).filter((c) => c.letters.length >= HIDDEN_RUN), ...groups];
 }
 
@@ -197,7 +197,26 @@ function exactWords(token: string): string[] | null {
  * many single letters 1-3 characters apart. Most text has neither and skips reading its words (toLlm reads only its
  * output otherwise).
  */
-const MAYBE_HIDDEN = new RegExp(String.raw`[^\s/:]{${HIDDEN_RUN},}|(?:\S[^\p{L}]{1,3}){${HIDDEN_RUN - 1}}\S`, "u");
+function maybeHidden(text: string): boolean {
+  if (LONG_CHAIN.test(text)) return true;
+  // HIDDEN_RUN non-space characters, each 1-3 non-letters after the last. Read in one pass: as a regex
+  // (`(?:\S[^\p{L}]{1,3}){39}\S`) it backtracks exponentially, since `\S` and a non-letter overlap.
+  const chars = [...text];
+  const run: number[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    run[i] = 0;
+    if (/\s/u.test(chars[i]!)) continue;
+    let best = 0;
+    for (let gap = 1; gap <= 3 && i - gap - 1 >= 0; gap++) {
+      if (/\p{L}/u.test(chars[i - gap]!)) break;
+      best = Math.max(best, run[i - gap - 1]!);
+    }
+    run[i] = best + 1;
+    if (run[i]! >= HIDDEN_RUN) return true;
+  }
+  return false;
+}
+const LONG_CHAIN = new RegExp(String.raw`[^\s/:]{${HIDDEN_RUN},}`, "u");
 
 /** A hex value (an address, hash, key): its letters, digits apart, are not words. */
 const HEX_VALUE = /(?<![0-9a-z])(?:0x)?[0-9a-f]{20,}(?![0-9a-z])/gi;

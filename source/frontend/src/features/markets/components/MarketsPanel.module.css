@@ -1,0 +1,449 @@
+/* Figma "Markets". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-6) var(--space-6) var(--space-4);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.sourceSwitch {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.refreshBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 25%, transparent);
+  border-top-color: var(--color-primary);
+  animation: marketSpin 0.7s linear infinite;
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: max(38px, calc(48 * var(--u)));
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}
+
+.search:focus-within {
+  border-color: var(--color-primary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  color: var(--color-text);
+  outline: none;
+}
+
+/* Network tabs: underlined like the Figma "All networks" tab. */
+.tabs {
+  display: flex;
+  gap: var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tab {
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.tabOn {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.tableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  transition: opacity 0.2s ease;
+}
+
+.tableRefreshing {
+  opacity: 0.55;
+  animation: marketPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes marketSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes marketPulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--space-2);
+  background: var(--color-panel-warm-from);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--color-text) 22%, var(--color-border-strong));
+  white-space: nowrap;
+}
+
+.num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.sortBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--color-text);
+}
+
+.sortOn {
+  color: var(--color-primary);
+}
+
+.caret {
+  font-size: 0.8em;
+  opacity: 0.55;
+}
+
+.sortOn .caret {
+  opacity: 1;
+}
+
+.row {
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.row:hover td,
+.row:focus-visible td {
+  background: var(--color-tile);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.token {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.tokenText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.tokenName {
+  font-weight: 600;
+}
+
+.tokenSymbol {
+  color: var(--color-text-muted);
+}
+
+.price {
+  font-weight: 600;
+}
+
+.up {
+  color: var(--color-positive);
+}
+
+.down {
+  color: var(--color-negative);
+}
+
+.flat {
+  color: var(--color-text-muted);
+}
+
+.empty {
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* ---- Phone (Figma "Phone / Markets and news", Markets tab). The page draws the nav bar and the Markets / News tabs. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(:root[data-phone]) .back,
+:global(:root[data-phone]) .title {
+  display: none;
+}
+
+:global(:root[data-phone]) .header:not(:has(.refreshBadge)) {
+  justify-content: flex-end;
+}
+
+:global(:root[data-phone]) .search {
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .search svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+:global(:root[data-phone]) .search input {
+  color: var(--paws-text);
+  font: 400 17px/23px var(--paws-font);
+}
+
+:global(:root[data-phone]) .tabs {
+  gap: 0;
+  border-bottom: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:global(:root[data-phone]) .tab {
+  flex: none;
+  min-width: 96px;
+  height: 48px;
+  padding: 0 16px 0 0;
+  border-bottom-width: 2px;
+  color: var(--paws-text);
+  font: 400 16px/21px var(--paws-font);
+  text-align: left;
+}
+
+:global(:root[data-phone]) .tabOn {
+  border-bottom-color: var(--paws-primary);
+  color: var(--paws-primary);
+  font-weight: 600;
+}
+
+/* Side-scrollable table on phone so all columns remain accessible. */
+:global(:root[data-phone]) .tableWrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
+:global(:root[data-phone]) .table {
+  width: max-content;
+  min-width: 100%;
+  font: 400 16px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .table th {
+  position: static;
+  height: 40px;
+  padding: 0 8px;
+  background: transparent;
+  font: 500 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .table td {
+  height: 64px;
+  padding: 0 8px;
+  border-top: 0;
+}
+
+:global(:root[data-phone]) .table th:first-child,
+:global(:root[data-phone]) .table td:first-child {
+  padding-left: 8px;
+}
+
+:global(:root[data-phone]) .token {
+  display: flex;
+  min-width: 0;
+}
+
+:global(:root[data-phone]) .tokenText {
+  min-width: 0;
+}
+
+:global(:root[data-phone]) .table td:first-child {
+  border-radius: 10px 0 0 10px;
+}
+
+:global(:root[data-phone]) .table td:nth-child(3) {
+  border-radius: 0 10px 10px 0;
+}
+
+/* Sorting by any column, including the ones the phone table leaves out. */
+:global(:root[data-phone]) .sortBy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--paws-muted);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .sortBy select {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+  font: 600 16px/20px var(--paws-font);
+}
+
+/* One network only: nothing to choose, so no tab row. */
+:global(:root[data-phone]) .tabs:has(> .tab:only-child) {
+  display: none;
+}
+
+:global(:root[data-phone]) .row:nth-child(even) td {
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .token {
+  gap: 10px;
+}
+
+:global(:root[data-phone]) .token > :first-child {
+  zoom: 1.9; /* TokenIcon sizes in u: 28 u at the phone's 0.6 px u is 16.8 px; Figma's logo is 32 px. */
+}
+
+:global(:root[data-phone]) .tokenName {
+  overflow: hidden;
+  font: 500 16px/22px var(--paws-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .tokenSymbol {
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .price {
+  font-weight: 400;
+}
+
+:global(:root[data-phone]) .up {
+  color: var(--paws-success);
+}
+
+:global(:root[data-phone]) .down {
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .empty,
+:global(:root[data-phone]) .footer {
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .footer {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-top-color: var(--paws-border);
+}

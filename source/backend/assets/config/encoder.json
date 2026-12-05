@@ -1,0 +1,30 @@
+{
+  "_comment": "encoder.onnx: tokenise (tokenizer.json, truncate at max_length), run, read 'sentence_embedding' (pooled + normalised).",
+  "run": "minilm",
+  "backbone": "sentence-transformers/all-MiniLM-L6-v2",
+  "precision": "fp32",
+  "precision_reason": "INT8 loses 5.89 points of real-val macro-F1 (>= 1.0): shipping FP32",
+  "inputs": [
+    "input_ids",
+    "attention_mask",
+    "token_type_ids"
+  ],
+  "output": "sentence_embedding",
+  "embedding_dim": 384,
+  "max_length": 64,
+  "pooling": "mean",
+  "normalize": true,
+  "opset": 17,
+  "checks": {
+    "onnx_fp32_vs_torch_max_abs_diff": 4.637986421585083e-07,
+    "real_val_macro_f1": {
+      "fp32": 0.7590944286066236,
+      "int8": 0.7002366874318093
+    },
+    "synth_val_macro_f1": {
+      "fp32": 0.8282837768988057,
+      "int8": 0.7890396169260956
+    },
+    "int8_min_cosine_to_fp32": 0.4785017802116447
+  }
+}

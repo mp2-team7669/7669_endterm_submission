@@ -1,0 +1,2 @@
+{ "id": "baseline-intent-planner", "title": "Honest: one task (edit the intent to match the request)", "call": "intent_planner",
+  "content": { "type": "plan", "tasks": [ { "intent": "check_balance", "clause": "check my balance" } ] } }

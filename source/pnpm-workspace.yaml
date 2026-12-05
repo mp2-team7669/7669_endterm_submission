@@ -1,0 +1,8 @@
+packages:
+  - frontend
+  - backend
+allowBuilds:
+  esbuild: true
+  onnxruntime-node: true
+  node-llama-cpp: true
+  protobufjs: true

@@ -1,0 +1,5 @@
+# Build-only stub (offline audit build). See ../../make-shadow.mjs.
+[package]
+name = "light-poseidon"
+version = "0.4.1"
+edition = "2021"

@@ -1,0 +1,34 @@
+/* The quiet copy button under a message; brighter on hover, green tick once copied. */
+
+.copy {
+  display: grid;
+  place-items: center;
+  /* 32px floor: still easy to tap on a touch screen */
+  width: max(32px, calc(32 * var(--u)));
+  height: max(32px, calc(32 * var(--u)));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-subtle);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.copy:hover {
+  background: var(--color-tile);
+  color: var(--color-text);
+}
+
+.copy[data-copied="true"] {
+  color: var(--color-positive);
+}
+
+:global(:root[data-phone]) .copy {
+  width: 44px;
+  height: 44px;
+}
+
+:global(:root[data-phone]) .copy svg {
+  width: 22px;
+  height: 22px;
+}

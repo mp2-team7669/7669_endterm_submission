@@ -1,0 +1,36 @@
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.amount {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-display);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+}
+
+.unit {
+  font-weight: 600;
+}
+
+.sub {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+/* Compact (side menu open): no 24h change. */
+:global([data-compact="true"]) .sub > :last-child {
+  display: none;
+}
+
+.note {
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}

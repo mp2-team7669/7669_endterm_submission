@@ -1,0 +1,27 @@
+[package]
+name = "paws-doclaunch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The paws-docreader protocol (DocumentExtraction, stages, codes) and the one way to launch the helper: a timeout, and on Windows an AppContainer with no capabilities inside a Job Object. No C code."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha3 = "0.10"
+# The app's bindings (src-tauri turns this on); the helper doesn't need it.
+specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Isolation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+  "Win32_System_IO",
+] }

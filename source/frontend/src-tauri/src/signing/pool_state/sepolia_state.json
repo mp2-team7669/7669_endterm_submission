@@ -1,0 +1,40 @@
+{
+  "blockNumber": 12259582,
+  "blockHash": "0xf0a43828a754f35c4d08288379349ddbaa4e3c867e5fccfdab506e3578ad4814",
+  "blockTimestamp": 1796253396,
+  "paused": false,
+  "eth": {
+    "enabled": true,
+    "minimumWei": "1",
+    "vettingFeeBps": 0,
+    "maximumRelayFeeWei": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+  },
+  "entrypoint": {
+    "address": "0xeb3e3961008952348445513e418ad6f43c23ca9a",
+    "implementation": "0x6370b20d1afdde4a6681f43a3124e863279c4454",
+    "codeHash": "0x1fc9ce48f59e4cb6b356022ce85a8fb9df73fbb8150eb8b4452195ccf3a343c5",
+    "proxyCodeHash": "0x734d250afdad5c1a4a510abb21380a2ec435c89ffc73e805a8a8d74c5cee7568"
+  },
+  "vault": {
+    "address": "0x09b94d3127019298757a6ceeb7911922085f7c01",
+    "implementation": "0x94515c7469eb8be37a5188f6ebe327bf8a9753a8",
+    "codeHash": "0xae64cb5a1f6764736ae1a89d229566923daf98b473e9508b800d67478c3514fe",
+    "proxyCodeHash": "0x734d250afdad5c1a4a510abb21380a2ec435c89ffc73e805a8a8d74c5cee7568"
+  },
+  "registry": {
+    "address": "0x6d264acb9c3a7a3105c29470afe2f5f1ec203c73",
+    "implementation": "0x2aa77fa12ec391df772157e223f6b1d9862c20ad",
+    "codeHash": "0x27d5319a12d695aa5a50d4bcbfc1f388c90afdff1b475ee6012a1a48f87640cf",
+    "proxyCodeHash": "0x734d250afdad5c1a4a510abb21380a2ec435c89ffc73e805a8a8d74c5cee7568"
+  },
+  "asp": {
+    "address": "0x35d29efdcf067599ab4a53cf40229477f0b1ca9c",
+    "implementation": "0x3e98ed1a80d16a92d42314809b5e11a612fb98d2",
+    "codeHash": "0x85c5553c7aefbef2d9b5607aa41b4eff33fa1a995c2a8a19e7ff904704c49bc2",
+    "proxyCodeHash": "0x734d250afdad5c1a4a510abb21380a2ec435c89ffc73e805a8a8d74c5cee7568"
+  },
+  "depositVerifier": {
+    "address": "0x6b780f56aa1007abd19980cef5b8a68a74f34d06",
+    "codeHash": "0xe658d2e96dcf785acf351f888dab179628e9afb6c33a949de580753e30e8ed77"
+  }
+}

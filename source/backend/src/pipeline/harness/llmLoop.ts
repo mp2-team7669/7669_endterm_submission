@@ -88,10 +88,23 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
  * then 3 s; a network error retries on a fresh Tor circuit); still unavailable / timeout -> the
  * fallback model once. Anything else (auth, quota, attestation, refused_unmasked, bad_request) stops.
  */
+export interface LlmAttemptEvent {
+  call: number;
+  model: string;
+  fallbackUsed: boolean;
+  ms: number;
+  res: LlmResponse;
+}
+
 export async function completeWithRetries(
   transport: LlmTransport,
   req: Omit<LlmRequest, "model" | "freshCircuit">,
-  o: { models: { main: string; fallback: string }; maxNetworkRetries: number; sleep?: (ms: number) => Promise<void> },
+  o: {
+    models: { main: string; fallback: string };
+    maxNetworkRetries: number;
+    sleep?: (ms: number) => Promise<void>;
+    onAttempt?: (attempt: LlmAttemptEvent) => void;
+  },
 ): Promise<{ res: LlmResponse; calls: number; model: string; fallbackUsed: boolean }> {
   const sleep = o.sleep ?? defaultSleep;
   let model = o.models.main;
@@ -103,7 +116,9 @@ export async function completeWithRetries(
     for (let attempt = 0; attempt <= o.maxNetworkRetries; attempt++) {
       if (attempt > 0) await sleep(BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)]!);
       calls++;
-      last = await transport.complete({ ...req, model, ...(attempt > 0 && lastKind === "network" ? { freshCircuit: true } : {}) });
+      const t0 = performance.now();
+      last = await transport.complete({ ...req, model, ...(attempt > 0 && (lastKind === "network" || lastKind === "timeout") ? { freshCircuit: true } : {}) });
+      o.onAttempt?.({ call: calls, model, fallbackUsed, ms: Math.round(performance.now() - t0), res: last });
       if (last.ok) return { res: last, calls, model, fallbackUsed };
       lastKind = last.error.kind;
       if (!last.error.retryable) return { res: last, calls, model, fallbackUsed };
@@ -151,7 +166,7 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
           ...(o.responseSchema ? { responseSchema: o.responseSchema } : {}),
           ...(o.localModel ? { localModel: o.localModel } : {}),
           maxTokens,
-          ...(attempt > 0 && lastKind === "network" ? { freshCircuit: true } : {}),
+          ...(attempt > 0 && (lastKind === "network" || lastKind === "timeout") ? { freshCircuit: true } : {}),
         });
         if (res.ok) {
           stats.model = res.model;

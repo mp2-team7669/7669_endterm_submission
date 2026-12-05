@@ -1,0 +1,146 @@
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5) var(--space-6) var(--space-4);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: max(32px, calc(36 * var(--u)));
+  /* Soft line between the Mittens / New chat header and the conversation. */
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.label {
+  margin: 0;
+  font-size: var(--text-lg);
+  color: var(--color-text);
+}
+
+.newChat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: max(32px, calc(36 * var(--u)));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.newChat:hover {
+  background: var(--color-tile);
+  color: var(--color-text);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  /* safe: when the content is taller than the column, scroll from the top instead of clipping it */
+  justify-content: safe center;
+  container-type: inline-size;
+  gap: clamp(var(--space-4), 3vh, var(--space-8));
+  min-height: 0;
+  padding: var(--space-2) var(--space-4);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Raised: same block, nudged up (the space under it is larger than above). */
+.body[data-raised="true"] {
+  padding-bottom: calc(140 * var(--u));
+}
+
+.footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: calc(1040 * var(--u));
+  margin: 0 auto;
+}
+
+/* Phone (Home › Mittens tab, mobile/device.tsx HomeChat): the chat sits flat in the wireframe's 370 px panel. */
+:global(:root[data-phone]) .panel {
+  --u: 1px;
+  /* No phone text under 14 px (the timestamps, "Not checked", the security-checks note). */
+  --text-xs: 14px;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(:root[data-phone]) .header {
+  display: none;
+}
+
+/* A started chat keeps "New chat" reachable: it moves to the footer's edge instead of a header row. */
+:global(:root[data-phone]) .panel:has(.newChat) .header {
+  display: flex;
+  padding-bottom: 0;
+  border-bottom: 0;
+  justify-content: flex-end;
+  min-height: 44px;
+}
+
+:global(:root[data-phone]) .panel:has(.newChat) .label {
+  display: none;
+}
+
+:global(:root[data-phone]) .body {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+:global(:root[data-phone]) .footer {
+  gap: 4px;
+}
+
+:global(:root[data-phone]) .body {
+  scrollbar-width: none;
+}
+
+/* The pill's right edge sat flush against the panel's clip. */
+:global(:root[data-phone]) .newChat {
+  min-height: 44px;
+  margin-right: 4px;
+}
+
+/* Shown while a file is dragged over the window; the drop itself is handled by Rust (commands/documents.rs). */
+.dropHint {
+  position: absolute;
+  inset: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 2px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.dropHint p {
+  margin: 0;
+}

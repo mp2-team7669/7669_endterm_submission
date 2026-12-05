@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 650" width="1180" height="650" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="11" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.0" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <marker id="head" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#1e1e1e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1180" height="650" fill="#ffffff"/>
+
+  <g filter="url(#rough)" stroke-width="1.8">
+    <!-- Left subgraph: Planner path -->
+    <rect x="30" y="24" width="560" height="598" rx="22" fill="#F6F5FE" stroke="#534AB7" stroke-dasharray="6 4"/>
+    <rect x="58" y="76" width="504" height="72" rx="12" fill="#F1EFE8" stroke="#5F5E5A"/>
+    <rect x="58" y="182" width="504" height="72" rx="12" fill="#E1F5EE" stroke="#0F6E56"/>
+    <rect x="58" y="288" width="504" height="72" rx="12" fill="#E1F5EE" stroke="#0F6E56"/>
+    <rect x="58" y="394" width="504" height="82" rx="12" fill="#EEEDFE" stroke="#534AB7"/>
+    <rect x="58" y="510" width="504" height="76" rx="12" fill="#EEEDFE" stroke="#534AB7"/>
+
+    <!-- Right subgraph: Local path -->
+    <rect x="620" y="24" width="530" height="492" rx="22" fill="#FDF7EC" stroke="#854F0B" stroke-dasharray="6 4"/>
+    <rect x="648" y="76" width="474" height="72" rx="12" fill="#F1EFE8" stroke="#5F5E5A"/>
+    <rect x="648" y="182" width="474" height="72" rx="12" fill="#E1F5EE" stroke="#0F6E56"/>
+    <rect x="648" y="288" width="474" height="72" rx="12" fill="#E1F5EE" stroke="#0F6E56"/>
+    <rect x="648" y="394" width="474" height="82" rx="12" fill="#FAEEDA" stroke="#854F0B"/>
+  </g>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#1e1e1e" stroke-width="1.8" marker-end="url(#head)">
+    <!-- Left column -->
+    <path d="M310,148 L310,178"/>
+    <path d="M310,254 L310,284"/>
+    <path d="M310,360 L310,390"/>
+    <path d="M310,476 L310,506"/>
+    <!-- Right column -->
+    <path d="M885,148 L885,178"/>
+    <path d="M885,254 L885,284"/>
+    <path d="M885,360 L885,390"/>
+  </g>
+
+  <!-- Labels -->
+  <g text-anchor="middle">
+    <!-- Left header -->
+    <text x="310" y="56" font-size="15" font-weight="700" fill="#534AB7">Planner path: masked, then cloud</text>
+
+    <text x="310" y="106" font-size="16" font-weight="700" fill="#2C2C2A">Message</text>
+    <text x="310" y="128" font-size="12.5" fill="#5F5E5A">“swap 0.01 eth for usdc and send 0.1 eth to kabir”</text>
+
+    <text x="310" y="212" font-size="16" font-weight="700" fill="#04342C">1. Tagger</text>
+    <text x="310" y="234" font-size="12.5" fill="#0F6E56">0.01, 0.1 amount · kabir contact · eth source · usdc target</text>
+
+    <text x="310" y="318" font-size="16" font-weight="700" fill="#04342C">2. Intent classifier</text>
+    <text x="310" y="340" font-size="12.5" fill="#0F6E56">two tasks, so not a simple read</text>
+
+    <text x="310" y="424" font-size="16" font-weight="700" fill="#26215C">3. Masking + leftover check</text>
+    <text x="310" y="446" font-size="12" fill="#534AB7">swap &lt;AMT_1&gt; &lt;TOKEN_1&gt; for &lt;TOKEN_2&gt; and</text>
+    <text x="310" y="463" font-size="12" fill="#534AB7">send &lt;AMT_2&gt; &lt;TOKEN_1&gt; to &lt;PERSON_1&gt;</text>
+
+    <text x="310" y="542" font-size="16" font-weight="700" fill="#26215C">4. Cloud planner</text>
+    <text x="310" y="564" font-size="12.5" fill="#534AB7">returns a swap step and a send step, in placeholders</text>
+
+    <!-- Right header -->
+    <text x="885" y="56" font-size="15" font-weight="700" fill="#854F0B">Local path: no masking needed, no model</text>
+
+    <text x="885" y="106" font-size="16" font-weight="700" fill="#2C2C2A">Message</text>
+    <text x="885" y="128" font-size="13" fill="#5F5E5A">“show me my last 3 tx”</text>
+
+    <text x="885" y="212" font-size="16" font-weight="700" fill="#04342C">1. Tagger</text>
+    <text x="885" y="234" font-size="13" fill="#0F6E56">no address, secret or contact</text>
+
+    <text x="885" y="318" font-size="16" font-weight="700" fill="#04342C">2. Intent classifier</text>
+    <text x="885" y="340" font-size="13" fill="#0F6E56">view_tx_history · one task · simple</text>
+
+    <text x="885" y="426" font-size="16" font-weight="700" fill="#412402">3. Answered in code</text>
+    <text x="885" y="448" font-size="12.5" fill="#854F0B">reads the last 3 transactions and replies</text>
+    <text x="885" y="465" font-size="12.5" fill="#854F0B">from a template</text>
+  </g>
+</svg>

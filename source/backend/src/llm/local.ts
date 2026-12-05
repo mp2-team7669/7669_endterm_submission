@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
+import { downloadMlx, MLX_MODEL, MlxRunner, mlxArtifacts, mlxAvailable, mlxSizeBytes } from "./localMlx";
 import type { LlmErrorKind, LlmRequestWire, LlmResponse } from "../schemas/harness";
 import {
   getLocalModelSpec,
@@ -60,6 +61,9 @@ export interface LocalLlamaClientOptions {
 
 export class LocalLlamaClient {
   private llama: any = null;
+  private readonly mlx = new MlxRunner();
+  private mlxEpoch = 0;
+  private mlxReady?: Promise<void>;
   private loadedModelId: string | null = null;
   private loadedModelPath: string | null = null;
   private loadedModel: any = null;
@@ -144,7 +148,7 @@ export class LocalLlamaClient {
   async list(modelsDir?: string): Promise<LocalModelInfo[]> {
     const dir = this.resolveDir(modelsDir);
     const specs = listLocalModelSpecs();
-    return specs.map((spec) => {
+    const models: LocalModelInfo[] = specs.map((spec) => {
       const filePath = join(dir, spec.filename);
       const downloaded = existsSync(filePath);
       return {
@@ -153,6 +157,12 @@ export class LocalLlamaClient {
         filePath,
       };
     });
+    if (mlxAvailable()) {
+      const filePath = join(dir, MLX_MODEL.filename);
+      const downloaded = mlxArtifacts.every(([name]) => existsSync(join(filePath, name)));
+      models.push({ ...MLX_MODEL, sizeGb: 6.9, sizeBytes: mlxSizeBytes, downloaded, filePath });
+    }
+    return models;
   }
 
   /**
@@ -168,12 +178,11 @@ export class LocalLlamaClient {
     const progressCb = typeof modelsDirOrProgress === "function" ? modelsDirOrProgress : maybeProgress;
 
     const spec = getLocalModelSpec(id);
-    if (!spec) {
-      throw new Error(`Unknown model: ${id}`);
-    }
+    if (!spec && !(id === MLX_MODEL.id && mlxAvailable())) throw new Error(`Unknown model: ${id}`);
+    if (this.activeDownloads.has(id)) throw new Error("This model is already downloading.");
 
     mkdirSync(dir, { recursive: true });
-    const filePath = join(dir, spec.filename);
+    const filePath = join(dir, spec?.filename ?? MLX_MODEL.filename);
     const controller = new AbortController();
     const entry: { controller: AbortController; cancel?: () => Promise<void> } = { controller };
     this.activeDownloads.set(id, entry);
@@ -189,9 +198,18 @@ export class LocalLlamaClient {
       progressCb({ progress, downloadedBytes, totalBytes });
     };
 
-    emit(0, 0, Math.round(spec.sizeGb * 1024 * 1024 * 1024), true);
-
+    const expectedBytes = spec?.sizeBytes ?? mlxSizeBytes;
+    emit(0, 0, expectedBytes, true);
     try {
+      if (!spec) {
+        if (existsSync(filePath)) await this.verifyMlx(filePath);
+        else await downloadMlx(filePath, controller.signal, fileMatchesPin, (bytes) => {
+          emit(Math.min(99, Math.floor(bytes * 100 / expectedBytes)), bytes, expectedBytes);
+        });
+        if (controller.signal.aborted) return { ok: false, id, cancelled: true };
+        emit(100, expectedBytes, expectedBytes, true);
+        return { ok: true, id, filePath };
+      }
       const downloaderFactory =
         this.deps?.createModelDownloader ?? (await import("node-llama-cpp")).createModelDownloader;
       const downloader = await downloaderFactory({
@@ -201,7 +219,7 @@ export class LocalLlamaClient {
         skipExisting: true,
         deleteTempFileOnCancel: true,
         onProgress: (status: { totalSize: number; downloadedSize: number }) => {
-          const total = status.totalSize > 0 ? status.totalSize : Math.round(spec.sizeGb * 1024 * 1024 * 1024);
+          const total = status.totalSize > 0 ? status.totalSize : spec.sizeBytes;
           const pct = total > 0 ? Math.min(99, Math.max(0, Math.round((status.downloadedSize / total) * 100))) : 0;
           emit(pct, status.downloadedSize, total);
         },
@@ -225,7 +243,7 @@ export class LocalLlamaClient {
       }
       if (!(await this.checkFile(spec, filePath))) throw new Error(MODEL_INTEGRITY_FAILED);
 
-      const finalBytes = Math.round(spec.sizeGb * 1024 * 1024 * 1024);
+      const finalBytes = spec.sizeBytes;
       emit(100, finalBytes, finalBytes, true);
 
       return { ok: true, id, filePath };
@@ -249,9 +267,17 @@ export class LocalLlamaClient {
       } catch {
         // ignore cancel error
       }
-      this.activeDownloads.delete(id);
     }
     return { ok: true };
+  }
+
+  private async verifyMlx(dir: string): Promise<void> {
+    for (const [name, sizeBytes, sha256] of mlxArtifacts) {
+      const file = join(dir, name);
+      if (!existsSync(file) || !(await fileMatchesPin(file, { sizeBytes, sha256 }))) {
+        throw new Error("The MLX files failed integrity verification. Remove the model and download it again.");
+      }
+    }
   }
 
   /**
@@ -259,8 +285,13 @@ export class LocalLlamaClient {
    */
   async remove(id: string, modelsDir?: string): Promise<{ ok: true }> {
     const dir = this.resolveDir(modelsDir);
-    if (this.loadedModelId === id) {
+    if (id === MLX_MODEL.id && this.activeDownloads.has(id)) throw new Error("Cancel the download before removing the model.");
+    if (this.loadedModelId === id || (id === MLX_MODEL.id && this.mlxReady)) {
       await this.unload();
+    }
+    if (id === MLX_MODEL.id) {
+      rmSync(join(dir, MLX_MODEL.filename), { recursive: true, force: true });
+      return { ok: true };
     }
     const spec = getLocalModelSpec(id);
     if (spec) {
@@ -281,6 +312,7 @@ export class LocalLlamaClient {
    * Dispose the active llama.cpp context (KV cache) on session wipe so no session tokens remain in RAM/VRAM.
    */
   async clearContext(): Promise<void> {
+    this.clearMlx();
     if (this.loadedContext && !this.loadedContext.disposed) {
       try {
         await this.loadedContext.dispose();
@@ -295,6 +327,18 @@ export class LocalLlamaClient {
    * Unload the currently loaded model and context to free RAM / VRAM.
    */
   async unload(): Promise<void> {
+    this.clearMlx();
+    await this.unloadGguf();
+  }
+
+  private clearMlx(): void {
+    this.mlxEpoch++;
+    this.mlxReady = undefined;
+    this.mlx.close();
+    if (this.loadedModelId === MLX_MODEL.id) this.loadedModelId = null;
+  }
+
+  private async unloadGguf(): Promise<void> {
     if (this.loadedContext && !this.loadedContext.disposed) {
       try {
         await this.loadedContext.dispose();
@@ -334,6 +378,34 @@ export class LocalLlamaClient {
     const latency = () => Math.max(0, Date.now() - start);
 
     const dir = this.resolveDir(modelsDir);
+    if (modelId === MLX_MODEL.id && mlxAvailable()) {
+      try {
+        const path = join(dir, MLX_MODEL.filename);
+        const epoch = this.mlxEpoch;
+        const ready = this.mlxReady ??= this.unloadGguf().then(() => this.verifyMlx(path));
+        try {
+          await ready;
+        } catch (error) {
+          if (this.mlxReady === ready) this.mlxReady = undefined;
+          throw error;
+        }
+        if (epoch !== this.mlxEpoch) throw new Error("The MLX turn was cancelled.");
+        this.loadedModelId = modelId;
+        const content = await this.mlx.complete(path, req);
+        return { ok: true, content, model: modelId, latencyMs: latency() };
+      } catch (error) {
+        const timedOut = error instanceof Error && error.name === "TimeoutError";
+        return {
+          ok: false,
+          error: {
+            kind: timedOut ? "timeout" : "unavailable",
+            retryable: timedOut,
+            message: error instanceof Error ? error.message.slice(0, 300) : "The MLX model could not answer.",
+          },
+          latencyMs: latency(),
+        };
+      }
+    }
     const spec = getLocalModelSpec(modelId);
     if (!spec) {
       return {

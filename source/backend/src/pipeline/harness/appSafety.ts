@@ -1,8 +1,7 @@
 /**
  * Stricter-only safety settings from chat (docs/tasks/app-wiring-and-memory.md §6, Phase 4; user
- * decisions 2026-11-24). Applied by the background preference job (prefs/background.ts) after its
- * whole-message checks (appGate.ts), like contacts from chat; turn.ts only gains the optional
- * `safetyWarnings` hook.
+ * decisions 2026-11-24). Applied by the app agent (app.ts) after its whole-message checks (appGate.ts);
+ * the turn reads them through createSafetyWarnings.
  *
  *   applySafetyStatements() "warn me above 0.005 ETH", "always show the full address", "warn me when
  *                           I send to someone new" → saved at once (stricter can't hurt), with a fixed
@@ -21,10 +20,11 @@ import { formatEther, parseEther } from "viem";
 import { CHAINS } from "../../chain/config";
 import { recipientOrigin } from "../../contacts/fromChat";
 import type { Platform, SafetyKey, WalletSummary } from "../../platform/types";
-import type { Issue } from "../../schemas/harness";
+import type { HarnessContext, Issue } from "../../schemas/harness";
+import type { Leaf } from "../../schemas/intent";
+import type { ResolvedAmount, ResolvedRecipient } from "./prechecks/types";
 import type { SafetyStatement } from "../prefs/safety";
 import { defaultAccountContext, DISPLAY_CURRENCIES, type SavedPreferences } from "./preferences";
-import type { SafetyWarningInput } from "./turn";
 
 export interface SafetySettings {
   alwaysFullAddress: boolean;
@@ -330,4 +330,14 @@ export function createSafetyWarnings(platform: Platform): (input: SafetyWarningI
     }
     return out;
   };
+}
+
+/** What the safety-warnings hook sees: values code already resolved, never the user's text. */
+export interface SafetyWarningInput {
+  intent: Leaf;
+  ctx?: HarnessContext;
+  recipient: ResolvedRecipient | null;
+  amount: ResolvedAmount | null;
+  /** Lower-case addresses of the user's accounts (from the prechecks). */
+  ownAddresses: readonly string[];
 }

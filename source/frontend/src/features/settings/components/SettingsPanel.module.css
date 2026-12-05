@@ -1,0 +1,733 @@
+/* Figma "Settings". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---- Folding sections ---- */
+.section + .section {
+  border-top: 1px solid var(--color-border);
+}
+
+.sectionHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: var(--space-4) var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-align: left;
+}
+
+.sectionHeader:hover {
+  color: var(--color-primary);
+}
+
+.chevron {
+  color: var(--color-primary);
+  transition: transform var(--transition-fast);
+}
+
+.sectionHeader[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.sectionContent {
+  padding: 0 0 var(--space-5);
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* ---- Rows ---- */
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: calc(64 * var(--u));
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+/* A row you click (Security and passwords): turns blue on hover, its text switching to the on-blue colour. */
+.openRow {
+  width: 100%;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.openRow:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.openRow:hover .rowHelp {
+  color: color-mix(in srgb, var(--color-on-primary) 85%, transparent);
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+
+.rowLabel {
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.rowHelp {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* "Show default address": text block without a tile, as in the Figma. */
+.plainBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-5);
+}
+
+.inlineRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.selectWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.selectWrap select {
+  appearance: none;
+  min-width: calc(200 * var(--u));
+  height: calc(40 * var(--u));
+  min-height: 30px;
+  padding: 0 calc(36 * var(--u)) 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Theme / Language / Currency: one width so the dropdowns line up. */
+.row .selectWrap select {
+  width: calc(220 * var(--u));
+}
+
+/* The web search key's service picker, beside its label. */
+.selectCompact select {
+  min-width: calc(140 * var(--u));
+}
+
+.selectWrap select:disabled {
+  opacity: 0.55;
+}
+
+.selectWrap svg {
+  position: absolute;
+  right: var(--space-3);
+  pointer-events: none;
+}
+
+/* Indigo pill switch. */
+.switch {
+  position: relative;
+  flex: none;
+  width: calc(44 * var(--u));
+  height: calc(24 * var(--u));
+  min-width: 34px;
+  min-height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: var(--color-border-strong);
+  transition: background var(--transition-fast);
+}
+
+.switch span {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: calc(100% / 2 - 2px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-50%);
+  transition: left var(--transition-fast);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--color-primary);
+}
+
+.switch[aria-checked="true"] span {
+  left: calc(50% - 1px);
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.privacySummary {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 var(--space-5);
+}
+
+.privacyBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(32 * var(--u));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.privacyRow {
+  min-height: calc(56 * var(--u));
+  padding-block: var(--space-2);
+}
+
+/* ---- Buttons ---- */
+.primary,
+.primarySmall,
+.secondary {
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.primary,
+.primarySmall {
+  border: 0;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.primary {
+  padding: var(--space-3) var(--space-6);
+}
+
+.primarySmall {
+  padding: var(--space-2) var(--space-5);
+}
+
+.primary:hover:not(:disabled),
+.primarySmall:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.secondary {
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-primary);
+}
+
+.secondary:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.buttonRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+
+/* ---- Password ---- */
+.help {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.notice,
+.error,
+.success {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.notice {
+  background: var(--color-menu-box);
+}
+
+.error {
+  background: color-mix(in srgb, var(--color-negative) 10%, transparent);
+  color: var(--color-negative);
+}
+
+.success {
+  background: color-mix(in srgb, var(--color-accent-teal) 12%, transparent);
+  color: var(--color-accent-teal);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.field input {
+  height: calc(46 * var(--u));
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+  font-weight: 400;
+}
+
+.field input:focus {
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.fieldHelp {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+/* Not shown on desktop; the phone markup adds them. */
+.sectionIntro {
+  margin: 0;
+}
+
+.privacyTools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* ---- Phone (Figma "Phone / Settings"): 370 px column, 56 px nav bar and section headers, 12 px cards. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+  margin-bottom: 16px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .title {
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+}
+
+:global(:root[data-phone]) .scroll {
+  gap: 12px;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .section + .section {
+  border-top: 0;
+}
+
+:global(:root[data-phone]) .sectionHeader {
+  min-height: 56px;
+  padding: 0;
+  color: var(--paws-text);
+  font: 600 17px/24px var(--paws-font);
+}
+
+:global(:root[data-phone]) .chevron {
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .sectionContent {
+  padding: 12px 0 0;
+}
+
+:global(:root[data-phone]) .sectionBody {
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .row,
+:global(:root[data-phone]) .plainBlock,
+:global(:root[data-phone]) .card {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+}
+
+/* Theme / Language / Currency: compact rows, label left and dropdown right. */
+:global(:root[data-phone]) label.row {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+/* Rows next to each other (dropdowns, switches) join into one grouped card with hairlines between them. */
+:global(:root[data-phone]) .row + .row {
+  margin-top: -12px;
+  border-top: 1px solid var(--paws-border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+:global(:root[data-phone]) .row:has(+ .row) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+:global(:root[data-phone]) label.row .selectWrap {
+  width: auto;
+  flex: 0 1 190px;
+  min-width: 0;
+}
+
+:global(:root[data-phone]) .rowText {
+  flex: 1 1 0;
+  gap: 4px;
+}
+
+:global(:root[data-phone]) .rowLabel,
+:global(:root[data-phone]) .cardTitle {
+  font: 600 17px/24px var(--paws-font);
+}
+
+:global(:root[data-phone]) .rowHelp,
+:global(:root[data-phone]) .help,
+:global(:root[data-phone]) .fieldHelp,
+:global(:root[data-phone]) .sectionIntro {
+  color: var(--paws-muted);
+  font: 400 15px/18px var(--paws-font);
+}
+
+/* Show default address: label and switch on one line, help below, then the account dropdown. */
+:global(:root[data-phone]) .plainBlock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+
+:global(:root[data-phone]) .plainBlock .rowHelp {
+  grid-column: 1 / -1;
+}
+
+:global(:root[data-phone]) .plainBlock .inlineRow {
+  display: contents;
+}
+
+:global(:root[data-phone]) .plainBlock .switch {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+:global(:root[data-phone]) .plainBlock .selectWrap {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+
+:global(:root[data-phone]) .selectWrap {
+  display: flex;
+  width: 100%;
+}
+
+:global(:root[data-phone]) .selectWrap select,
+:global(:root[data-phone]) .row .selectWrap select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 40px 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font: 400 17px/24px var(--paws-font);
+  box-shadow: none;
+}
+
+:global(:root[data-phone]) .selectWrap svg {
+  right: 12px;
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .switch {
+  width: 44px;
+  height: 28px;
+  background: var(--paws-border);
+}
+
+:global(:root[data-phone]) .switch span {
+  width: 20px;
+  left: 4px;
+}
+
+:global(:root[data-phone]) .switch[aria-checked="true"] {
+  background: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .switch[aria-checked="true"] span {
+  left: 20px;
+}
+
+:global(:root[data-phone]) .privacySummary {
+  padding: 0;
+}
+
+:global(:root[data-phone]) .privacyRow {
+  min-height: 0;
+}
+
+:global(:root[data-phone]) .privacyTools {
+  gap: 12px;
+}
+
+/* Fold (Fold.tsx): closed <details> for secondary text and tools. */
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--paws-primary);
+  font: 600 15px/20px var(--paws-font);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--transition-fast);
+}
+
+.fold[open] > summary::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+
+.foldBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Inside a tile (Show default address) the fold spans the grid. */
+:global(:root[data-phone]) .plainBlock .fold {
+  grid-column: 1 / -1;
+}
+
+:global(:root[data-phone]) .primary,
+:global(:root[data-phone]) .primarySmall,
+:global(:root[data-phone]) .secondary {
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font: 600 17px/24px var(--paws-font);
+}
+
+:global(:root[data-phone]) .primary,
+:global(:root[data-phone]) .primarySmall {
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+:global(:root[data-phone]) .row .primarySmall {
+  flex: 1 1 100%;
+}
+
+:global(:root[data-phone]) .buttonRow > * {
+  flex: 1 1 auto;
+}
+
+:global(:root[data-phone]) .field input {
+  height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font: 400 17px/24px var(--paws-font);
+}
+
+:global(:root[data-phone]) .field input:focus {
+  outline: 2px solid var(--paws-primary);
+}
+
+:global(:root[data-phone]) p.rowHelp {
+  margin: 0;
+}
+
+:global(:root[data-phone]) .notice,
+:global(:root[data-phone]) .error,
+:global(:root[data-phone]) .success {
+  padding: 12px;
+  border-radius: 12px;
+  font: 400 15px/18px var(--paws-font);
+}
+
+.tokenList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tokenRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+.tokenMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tokenSub {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.tokenMutedBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}

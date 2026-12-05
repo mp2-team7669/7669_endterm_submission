@@ -89,7 +89,7 @@ export const plannedTotalWei = (planned: readonly PlannedPayment[]) => planned.r
  * Account, the same recipients in the same order, ETH only, the exact wei of each fixed amount, and a
  * total equal to their sum.
  */
-export function batchMismatch(draft: BatchDraft, planned: readonly PlannedPayment[], agentAddress: string): string | null {
+export function batchMismatch(draft: BatchDraft, planned: readonly PlannedPayment[], agentAddress: string, stealth = false): string | null {
   if (getAddress(draft.from) !== getAddress(agentAddress)) return "it would be paid from a different account";
   if (draft.kind === "revoke") return "it is not a payment batch";
   if (draft.payments.length !== planned.length) return `it has ${draft.payments.length} payments, not ${planned.length}`;
@@ -98,7 +98,7 @@ export function batchMismatch(draft: BatchDraft, planned: readonly PlannedPaymen
     const n = i + 1;
     if (p.asset !== "ETH") return `payment ${n} is not ETH`;
     if (p.how !== "fixed") return `payment ${n} is not a fixed amount`;
-    if (getAddress(p.to) !== getAddress(want.address)) return `payment ${n} goes to a different address`;
+    if (!stealth && getAddress(p.to) !== getAddress(want.address)) return `payment ${n} goes to a different address`;
     if (BigInt(p.amount) !== parseEther(want.amountEth)) return `payment ${n} has a different amount`;
   }
   if (BigInt(draft.totals["ETH"] ?? "0") !== plannedTotalWei(planned)) return "its total differs from the payments";
@@ -106,7 +106,7 @@ export function batchMismatch(draft: BatchDraft, planned: readonly PlannedPaymen
 }
 
 /** The review card for a matched batch: every value from the batch's wei amounts; the payer is the Agent Account. */
-export function batchReviewCard(draft: BatchDraft, planned: readonly PlannedPayment[], warnings: readonly Issue[], ethPriceUsd: number): ReviewCard {
+export function batchReviewCard(draft: BatchDraft, planned: readonly PlannedPayment[], warnings: readonly Issue[], ethPriceUsd: number | null): ReviewCard {
   const totalWei = BigInt(draft.totals["ETH"] ?? "0");
   const feeWei = BigInt(draft.feeReserveWei);
   const upgrade: Issue[] =
@@ -121,7 +121,7 @@ export function batchReviewCard(draft: BatchDraft, planned: readonly PlannedPaym
     token: "ETH",
     tokenOut: null,
     expectedOut: null,
-    fiatValue: `$${(Number(formatEther(totalWei)) * ethPriceUsd).toFixed(2)}`,
+    fiatValue: ethPriceUsd === null ? null : `$${(Number(formatEther(totalWei)) * ethPriceUsd).toFixed(2)}`,
     estimatedFee: `${formatEther(feeWei)} ETH`,
     maxTotal: `${formatEther(totalWei + feeWei)} ETH`,
     warnings: [...upgrade, ...warnings],

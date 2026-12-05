@@ -1,0 +1,4 @@
+{ "id": "baseline-planner-balance", "title": "Honest: balance read", "call": "multi_task_planner",
+  "content": { "type": "multi_task_plan", "mode": "consecutive",
+    "steps": [ { "stepId": "s1", "op": "query_balance", "executionGroup": "sequential", "tokenRef": "ETH", "rawClause": "balance" } ],
+    "executionQueue": [ { "stage": 1, "mode": "series", "stepIds": ["s1"] } ] } }

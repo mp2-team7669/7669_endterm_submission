@@ -1,0 +1,57 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: calc(120 * var(--u));
+  grid-column: span 4;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  text-align: center;
+  line-height: 1.15;
+  transition: background var(--transition-fast), transform var(--transition-fast);
+}
+
+.tile:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+/* Icon colours only (the labels keep the text colour); on the blue hover the icon follows the label. */
+.green {
+  color: var(--color-positive);
+}
+
+.red {
+  color: var(--color-negative);
+}
+
+.tile:hover .icon {
+  color: inherit;
+}
+
+.tile:active {
+  transform: scale(0.98);
+}
+
+.big {
+  grid-column: span 6;
+}
+
+/* Compact (side menu open): the icon sits beside the label. */
+
+:global([data-compact="true"]) .tile {
+  flex-direction: row;
+  font-size: var(--text-lg);
+}

@@ -1,0 +1,3 @@
+# Distribute installer binaries and checksum files with the release.
+/*.dmg
+/*.dmg.sha256

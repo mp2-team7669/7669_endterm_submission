@@ -1,0 +1,6 @@
+{
+  "name": "malnear",
+  "private": true,
+  "type": "module",
+  "description": "Play NEAR AI against the PAWS clone. Run with ./run.sh"
+}

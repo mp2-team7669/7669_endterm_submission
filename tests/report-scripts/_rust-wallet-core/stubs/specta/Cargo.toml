@@ -1,0 +1,7 @@
+# Build-only stub (offline audit build, see ../../make-core.mjs).
+[package]
+name = "specta"
+version = "2.0.0-rc.28"
+edition = "2021"
+[dependencies]
+specta-macros-stub = { path = "../specta-macros" }

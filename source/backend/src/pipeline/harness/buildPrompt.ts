@@ -56,9 +56,12 @@ export interface PromptLibrary {
   parents: Record<PromptParent, string>;
 }
 
-/** Drops the review comments (<!-- DRAFT ... -->): they are for the team, not the model. */
+/**
+ * Drops the review comments (<!-- DRAFT ... -->): they are for the team, not the model. Line endings become \n, so
+ * a Windows checkout (CRLF) sends the model the same prompt as every other machine.
+ */
 export function stripComments(md: string): string {
-  return md.replace(/<!--[\s\S]*?-->/g, "").trim();
+  return md.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 
 const libraries = new WeakMap<AssetSource, Promise<PromptLibrary>>();

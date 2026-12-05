@@ -1,0 +1,407 @@
+/* Figma token page ("USD Coin"). */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-6) var(--space-6) var(--space-5);
+  overflow-y: auto;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile);
+}
+
+.name {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(34 * var(--u)));
+  font-weight: 600;
+}
+
+.symbol {
+  font-size: 0.5em;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+/* 1D / 1M / 6M / 1Y change tiles. */
+.tiles {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 64px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--text-sm);
+}
+
+.tileLabel {
+  color: var(--color-text-muted);
+}
+
+.price {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+}
+
+.today {
+  margin-left: var(--space-2);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.up {
+  color: var(--color-positive);
+}
+
+.down {
+  color: var(--color-negative);
+}
+
+.flat {
+  color: var(--color-text-muted);
+}
+
+/* 1H 1D 1W 1M 1Y All */
+.ranges {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.range {
+  min-width: 40px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.range:hover {
+  background: var(--color-tile);
+}
+
+.rangeOn {
+  background: var(--color-surface-raised);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.buttons {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.buy,
+.swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 120px;
+  height: 40px;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* White rectangles that turn blue on hover, text switching to white. */
+.buy,
+.swap {
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.buy:hover,
+.swap:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.aboutTitle {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.aboutText {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-10);
+  margin: var(--space-2) 0 0;
+}
+
+.stats dt {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.stats dd {
+  margin: 2px 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.nets {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.nets img {
+  width: 20px;
+  height: 20px;
+}
+
+/* In place of the chart: loading, an error, or a pegged stablecoin's note. */
+.chartNote {
+  flex: 1;
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0 var(--space-4);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* ---- Phone (Figma "Phone / Token detail / USD Coin"): nav bar, price, four change tiles, chart, ranges, Buy and Swap. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .top {
+  display: contents;
+}
+
+:global(:root[data-phone]) .identity {
+  order: 1;
+  gap: 8px;
+  min-height: 56px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .name {
+  min-width: 0;
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+}
+
+:global(:root[data-phone]) .symbol {
+  color: var(--paws-muted);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .price {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--paws-text);
+  font: 600 28px/34px var(--paws-font);
+}
+
+:global(:root[data-phone]) .today {
+  margin: 0;
+  font: 400 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .tiles {
+  order: 3;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+:global(:root[data-phone]) .tile {
+  gap: 8px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+  font: 400 15px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .tileLabel {
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .up {
+  color: var(--paws-success);
+}
+
+:global(:root[data-phone]) .down {
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .flat {
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .panel > :not(.top, .price, .ranges, .buttons, .about) {
+  order: 4;
+  min-height: 300px;
+}
+
+:global(:root[data-phone]) .chartNote {
+  font: 400 15px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .ranges {
+  order: 5;
+  justify-content: space-between;
+  gap: 0;
+}
+
+:global(:root[data-phone]) .range {
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .rangeOn {
+  background: transparent;
+  box-shadow: none;
+  color: var(--paws-primary);
+  font-weight: 600;
+}
+
+:global(:root[data-phone]) .buttons {
+  order: 6;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+:global(:root[data-phone]) .buy,
+:global(:root[data-phone]) .swap {
+  min-width: 0;
+  height: 52px;
+  border-radius: 8px;
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .buy svg,
+:global(:root[data-phone]) .swap svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+:global(:root[data-phone]) .swap {
+  border: 1px solid var(--paws-primary);
+  background: var(--paws-bg);
+  color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .about {
+  order: 7;
+  gap: 8px;
+}
+
+:global(:root[data-phone]) .aboutTitle {
+  color: var(--paws-text);
+  font: 600 20px/26px var(--paws-font);
+}
+
+:global(:root[data-phone]) .aboutText {
+  color: var(--paws-muted);
+  font: 400 16px/23px var(--paws-font);
+}
+
+:global(:root[data-phone]) .stats {
+  gap: 12px 24px;
+}
+
+:global(:root[data-phone]) .stats dt {
+  color: var(--paws-muted);
+  font: 400 14px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .stats dd {
+  color: var(--paws-text);
+  font: 600 16px/22px var(--paws-font);
+}

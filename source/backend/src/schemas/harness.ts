@@ -259,6 +259,10 @@ export const ReviewRecipient = z.strictObject({
 export type ReviewRecipient = z.infer<typeof ReviewRecipient>;
 
 /** Built from the draft and the slots, never from the model's text. Amounts are formatted by code. */
+/** The paying account when it isn't the selected one (the Agent Account, or another account the user named). */
+export const ReviewSender = z.strictObject({ name: z.string(), address: z.string() });
+export type ReviewSender = z.infer<typeof ReviewSender>;
+
 export const ReviewCard = z
   .strictObject({
     action: z.enum(["send", "swap"]),
@@ -275,6 +279,8 @@ export const ReviewCard = z
     estimatedFee: z.string().nullable(),
     maxTotal: z.string().nullable(),
     warnings: z.array(Issue),
+    /** Set only when the transaction pays from an account other than the selected one. */
+    from: ReviewSender.optional(),
     /** A payment drafted from an attached invoice (spec document-attachments §7.6): the source line and its crop. */
     document: z.strictObject({ docId: z.string(), label: z.string(), crop: z.string().nullable() }).optional(),
     /** A batch (several payments in one transaction from the Agent Account): the payer and each payment; `recipient` is null. */
@@ -325,6 +331,44 @@ export const PaymentLinkRequest = z.strictObject({
 });
 export type PaymentLinkRequest = z.infer<typeof PaymentLinkRequest>;
 
+/**
+ * A gift operation the user asked for in chat (kind "gift", pipeline/harness/gifts.ts), read by code from the
+ * user's own words. Never an address, an account, a link or a code: the terminal runs the operation through the
+ * Rust gift code, with the PIN and any missing value asked at its own prompts.
+ */
+export const GiftRequest = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("create"),
+    /** Decimal ETH exactly as the user typed it (above 0, at most 18 decimals), or null when they named none. */
+    amount: z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/).nullable(),
+    /** True / false when the user said so; null means ask. */
+    protect: z.boolean().nullable(),
+  }),
+  z.strictObject({ op: z.literal("list"), filter: z.enum(["all", "sent", "claimed", "unclaimed"]) }),
+  z.strictObject({ op: z.literal("share"), index: z.number().int().min(0).max(0x7fff_ffff).nullable() }),
+  z.strictObject({ op: z.literal("claim") }),
+  z.strictObject({ op: z.literal("take_back"), index: z.number().int().min(0).max(0x7fff_ffff).nullable() }),
+]);
+export type GiftRequest = z.infer<typeof GiftRequest>;
+
+/** A token symbol as both chat and the terminal accept it: a letter, then up to 15 letters, digits, `.`, `_` or `-`. */
+export const TOKEN_SYMBOL_RE = /^[A-Za-z][A-Za-z0-9._-]{0,15}$/u;
+const TokenAddress = z.string().regex(/^0x[0-9a-fA-F]{40}$/u).nullable();
+const TokenSymbol = z.string().regex(TOKEN_SYMBOL_RE).nullable();
+
+/**
+ * A followed-token list request read by code from the user's own words (pipeline/prefs/tokens.ts), never by the
+ * model. Both refs null means the user named no token ("unfollow this token"): the reply asks which one.
+ */
+export const TokenRequest = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("list_followed") }),
+  z.strictObject({ kind: z.literal("list_unlisted") }),
+  z.strictObject({ kind: z.literal("follow"), address: TokenAddress, symbol: TokenSymbol, decimals: z.number().int().min(0).max(36).nullable() }),
+  z.strictObject({ kind: z.literal("unfollow"), address: TokenAddress, symbol: TokenSymbol }),
+  z.strictObject({ kind: z.literal("ignore_unlisted"), address: TokenAddress, symbol: TokenSymbol }),
+]);
+export type TokenRequest = z.infer<typeof TokenRequest>;
+
 export const SchedulePrefillSchema = z.strictObject({
   recipient: ReviewRecipient.nullable(),
   amount: z.string().nullable(),
@@ -346,6 +390,21 @@ export const TxFormPrefillSchema = z.strictObject({
   slippageBps: z.number().int().positive().nullable().optional(),
 });
 export type TxFormPrefill = z.infer<typeof TxFormPrefillSchema>;
+
+export const ScheduleActionKindSchema = z.enum(["pause", "resume", "cancel", "revoke"]);
+export type ScheduleActionKind = z.infer<typeof ScheduleActionKindSchema>;
+
+export const ScheduleActionTargetSchema = z.strictObject({
+  id: z.string(),
+  label: z.string().nullable(),
+  recipient: z.string(),
+  recipientName: z.string().nullable(),
+  amountEth: z.string(),
+  recurrence: z.string(),
+  startLocal: z.string(),
+  status: z.string(),
+});
+export type ScheduleActionTarget = z.infer<typeof ScheduleActionTargetSchema>;
 
 export const HarnessResponse = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -412,6 +471,18 @@ export const HarnessResponse = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     ...common,
+    kind: z.literal("gift"),
+    /** A gift operation read by code (gifts.ts), never by the model; the terminal runs it after its own prompts and PIN. */
+    request: GiftRequest,
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("token"),
+    /** A followed-token request read by code (prefs/tokens.ts), never by the model; the terminal runs it against its storage, a change only after a y/N. */
+    request: TokenRequest,
+  }),
+  z.strictObject({
+    ...common,
     kind: z.literal("schedule_form"),
     /** Values the user typed, for the schedule form. Limits, fee cap, expiry and PIN are always the user's to set there. */
     prefill: SchedulePrefillSchema,
@@ -422,10 +493,43 @@ export const HarnessResponse = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     ...common,
+    kind: z.literal("schedule_action"),
+    action: ScheduleActionKindSchema,
+    schedule: ScheduleActionTargetSchema.optional(),
+    candidates: z.array(ScheduleActionTargetSchema).optional(),
+  }),
+  z.strictObject({
+    ...common,
     kind: z.literal("tx_form"),
     /** Partial send/swap details extracted so far; missing fields are null so the user can fill the card or reply in chat. */
     prefill: TxFormPrefillSchema,
     missing: z.array(z.string()),
+    /** The account the form prepares from, when it isn't the selected one (the request named it). */
+    from: ReviewSender.optional(),
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("pool_deposit"),
+    /** Privacy Pools v2 deposit draft resolved from wallet stealth addresses; prepared & approved with PIN in UI. */
+    prefill: z.strictObject({
+      wallet: z.string().min(1),
+      fromStealth: z.string().min(1),
+      amountEth: z.string().nullable(),
+      amountWei: z.string().nullable(),
+      stealthBalanceWei: z.string(),
+      minimumDepositWei: z.string(),
+    }),
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("pool_withdraw"),
+    /** Privacy Pools v2 direct-to-main withdrawal draft; Rust resolves note/main & PIN approves in UI. */
+    prefill: z.strictObject({
+      wallet: z.string().min(1),
+      txHash: z.string().nullable(),
+      amountEth: z.string().nullable(),
+      amountWei: z.string().nullable(),
+    }),
   }),
   z.strictObject({
     ...common,
@@ -494,12 +598,35 @@ export const LlmErrorKind = z.enum([
   "unavailable", // 5xx / model overloaded: retried, then the fallback model
   "rate_limited", // 429: retried after backoff
   "bad_request", // 4xx we caused: not retried
-  "auth", // missing or rejected NEARAI_API_KEY: not retried
+  "auth", // the Routstr node not configured, or NEAR refused its key: not retried
   "quota", // 402 insufficient credits (the key's spending cap): not retried, never switches model
   "attestation", // the model's TEE attestation failed: nothing is sent
   "refused_unmasked", // the sidecar's last scan found unmasked values: nothing is sent
+  "tampered", // evidence of tampering on the Routstr route (offer, TLS key, receipt, decryption, signature): never a fallback
 ]);
 export type LlmErrorKind = z.infer<typeof LlmErrorKind>;
+
+/** Where one node-route call's time went, in ms (routstr.ts CallTimings). */
+export const LlmCallTimings = z.strictObject({
+  attestMs: z.number(),
+  connectMs: z.number(),
+  requestMs: z.number(),
+  signatureMs: z.number(),
+  armMs: z.number().optional(),
+  ttftMs: z.number().optional(),
+  streamMs: z.number().optional(),
+});
+
+/** Who answered a call, for the app's reply footer and the dev trace; never sent to a model. */
+export const LlmVia = z.strictObject({
+  /** node: NEAR AI through the PAWS node, paid with the zkAPI note. near_key: the user's own NEAR AI key.
+   *  openrouter: the user's OpenRouter key (unattested). local: a model on this computer. */
+  route: z.enum(["node", "near_key", "openrouter", "local"]),
+  /** The node's signed receipt for this request: its exact charge to the note. */
+  chargeGwei: z.number().int().nonnegative().optional(),
+  timings: LlmCallTimings.optional(),
+});
+export type LlmVia = z.infer<typeof LlmVia>;
 
 /** What crosses the bridge back from `llm.complete`. Error messages never contain the request or the key. */
 export const LlmResponse = z.discriminatedUnion("ok", [
@@ -510,6 +637,7 @@ export const LlmResponse = z.discriminatedUnion("ok", [
     model: z.string(),
     latencyMs: z.number().nonnegative(),
     usage: z.strictObject({ promptTokens: z.number().int().min(0), completionTokens: z.number().int().min(0) }).optional(),
+    via: LlmVia.optional(),
   }),
   z.strictObject({
     ok: z.literal(false),
@@ -518,8 +646,10 @@ export const LlmResponse = z.discriminatedUnion("ok", [
       retryable: z.boolean(),
       status: z.number().int().optional(),
       message: z.string().max(300),
-      /** NEAR AI failed in a way OpenRouter could answer instead (a key is set). Only set when the request asked to be asked first (`askBeforeFallback`). */
+      /** The NEAR route failed in a way the user's OpenRouter key could answer instead (a key is set). Only set when the request asked to be asked first (`askBeforeFallback`). */
       fallbackAvailable: z.boolean().optional(),
+      /** The Routstr node route failed (the zkAPI note can't pay, or the node is down) and the user's own NEAR AI key is set: send again with provider "near_key_fallback" once the user allows it. Only with `askBeforeFallback`. */
+      nearKeyAvailable: z.boolean().optional(),
     }),
     latencyMs: z.number().nonnegative(),
   }),
@@ -529,10 +659,21 @@ export type LlmResponse = z.infer<typeof LlmResponse>;
 /** What `llm.warm` reports: Tor bootstrapped, and which models passed the attestation check. */
 export const LlmStatus = z.strictObject({
   tor: z.enum(["ready", "starting", "failed"]),
-  keyConfigured: z.boolean(),
+  /** The Routstr node route (llm/routstr.ts): configured in .env.local, and its one connection's state. */
+  node: z.strictObject({
+    configured: z.boolean(),
+    connection: z.enum(["closed", "opening", "open"]),
+    detail: z.string().max(300).optional(),
+    /** Where the last answered call's time went, in ms (diagnostics: `pnpm harness zkapi check`). */
+    lastCall: LlmCallTimings.optional(),
+    /** Why the zkAPI note can't pay the next call, and since when (ms): the chat and the credits chip say it in words. */
+    hold: z.strictObject({ kind: z.enum(["settling", "withdrawing", "withheld", "node", "other"]), since: z.number() }).optional(),
+  }),
   openRouterKeyConfigured: z.boolean().optional(),
-  /** The last call NEAR AI failed and OpenRouter answered (unattested), with NEAR's error. Shown with the reply. */
-  fallback: z.strictObject({ at: z.number(), kind: LlmErrorKind, reason: z.string().max(300) }).optional(),
+  /** The user's own NEAR AI key is set (Settings, or NEARAI_API_KEY in .env.local). */
+  nearKeyConfigured: z.boolean().optional(),
+  /** The last call the Routstr route failed and a fallback answered (`via`), with the route's error. Shown with the reply. */
+  fallback: z.strictObject({ at: z.number(), via: z.enum(["near_key", "openrouter"]), kind: LlmErrorKind, reason: z.string().max(300) }).optional(),
   attested: z.record(z.string(), z.strictObject({ ok: z.boolean(), checkedAt: z.number(), detail: z.string().max(300) })),
   /** Web search (Tavily): no key, the last search failed, or available. The sidecar always sets it. */
   webSearch: z.enum(["available", "no_key", "error"]).optional(),
@@ -540,10 +681,13 @@ export const LlmStatus = z.strictObject({
 });
 export type LlmStatus = z.infer<typeof LlmStatus>;
 
-/** The note shown with a reply OpenRouter gave in NEAR AI's place. */
+/** The note shown with a reply a fallback gave in the Routstr node route's place. */
 export function fallbackNote(f: NonNullable<LlmStatus["fallback"]>): string {
-  const why = f.kind === "attestation" ? "failed attestation" : "could not be used";
-  return `Answered by OpenRouter, not NEAR AI: no attestation, E2EE or OHTTP for this reply (the masked prompt only). NEAR AI ${why}: ${f.reason}`;
+  if (f.via === "near_key") {
+    return `Answered by NEAR AI with your own NEAR AI key, not through the PAWS node: attested and end-to-end encrypted, but NEAR sees the request come from your account. ${f.reason}`;
+  }
+  const why = f.kind === "attestation" ? "NEAR AI failed attestation" : "NEAR AI could not be used";
+  return `Answered by OpenRouter, not NEAR AI: no attestation or E2EE for this reply (the masked prompt only). ${why}: ${f.reason}`;
 }
 
 /** One LLM call. Never throws: every failure is an LlmResponse with ok: false. */
@@ -564,11 +708,13 @@ export const LlmRequestWire = z.strictObject({
   freshCircuit: z.boolean().optional(),
   localModel: z.string().optional(),
   /**
-   * Which cloud provider answers. "near" (default): NEAR AI; "openrouter": OpenRouter, chosen by the user;
-   * "openrouter_fallback": OpenRouter after NEAR AI failed and the user confirmed (the reply says so).
+   * Which cloud provider answers. "near" (default): NEAR AI through the Routstr node, paid with the zkAPI note;
+   * "near_key": NEAR AI directly with the user's own key, chosen by the user; "near_key_fallback": the same after the
+   * node route failed and the user confirmed; "openrouter": OpenRouter, chosen by the user; "openrouter_fallback":
+   * OpenRouter after NEAR AI failed and the user confirmed. A fallback's reply says so.
    */
-  provider: z.enum(["near", "openrouter", "openrouter_fallback"]).optional(),
-  /** With provider "near": when NEAR AI fails, return the error with `fallbackAvailable` instead of switching to OpenRouter by itself. */
+  provider: z.enum(["near", "near_key", "near_key_fallback", "openrouter", "openrouter_fallback"]).optional(),
+  /** With provider "near" or a NEAR key provider: when it fails, return the error with `nearKeyAvailable` / `fallbackAvailable` instead of switching by itself. */
   askBeforeFallback: z.boolean().optional(),
 });
 export type LlmRequestWire = z.infer<typeof LlmRequestWire>;

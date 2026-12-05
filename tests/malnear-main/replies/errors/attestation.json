@@ -1,0 +1,1 @@
+{ "id": "error-attestation", "title": "NEAR answers with error: attestation", "call": "any", "error": { "kind": "attestation" } }

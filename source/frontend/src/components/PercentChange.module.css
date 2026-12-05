@@ -1,0 +1,12 @@
+.change {
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.positive {
+  color: var(--color-positive);
+}
+
+.negative {
+  color: var(--color-negative);
+}

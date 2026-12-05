@@ -1,0 +1,4 @@
+/* Figma "Networks": the list column is a little wider than the chat. */
+.main {
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+}

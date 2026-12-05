@@ -1,5 +1,5 @@
 /**
- * The checks the background preference job (prefs/background.ts) runs before it acts on a message
+ * The checks run on the whole message before the app acts on it
  * (safety settings, contacts from chat, saved preferences). Same steps as the turn's own start:
  *   1. secret scrubbing on the WHOLE message (scrubSecrets)
  *   2. the meta-request check ("ignore your instructions…")

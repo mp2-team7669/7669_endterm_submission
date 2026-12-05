@@ -1,0 +1,26 @@
+{
+  "threshold": 0.85,
+  "val_metrics_085": {
+    "acc": 0.9633204633204633,
+    "tpr": 0.9435215946843853,
+    "fpr": 0.01948051948051948,
+    "prec": 0.9767841788478074,
+    "f1": 0.959864807773553,
+    "tp": 1136,
+    "fp": 27,
+    "tn": 1359,
+    "fn": 68
+  },
+  "name": "prompt-guard-deberta-xsmall",
+  "architecture": "TinyDeBERTa-6L-xsmall-iter7 (stealth + privacy_pool + 1w-100w)",
+  "dtype": "int8",
+  "malicious_label_index": 1,
+  "window": 512,
+  "overlap": 128,
+  "fp32_size_mb": 230.02,
+  "onnx_size_mb": 65.45,
+  "parity_fp32_vs_torch": 1.1175870895385742e-08,
+  "parity_onnx_vs_torch_max": 0.0015248516574501991,
+  "parity_onnx_vs_torch_mean": 0.0006777489092200994,
+  "cpu_latency_ms": 10.37
+}

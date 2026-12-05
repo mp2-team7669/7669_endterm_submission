@@ -1,0 +1,7 @@
+# Build-only stub (offline audit build, see ../../make-core.mjs): specta's macros as no-ops.
+[package]
+name = "specta-macros-stub"
+version = "0.0.0"
+edition = "2021"
+[lib]
+proc-macro = true

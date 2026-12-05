@@ -1,0 +1,407 @@
+/* Figma "Scheduled payments". Sizes in u (see styles/tokens.css) so the screen scales with the window. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.back:hover {
+  background: var(--color-tile-hover);
+}
+
+.title {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: max(20px, calc(40 * var(--u)));
+  font-weight: 600;
+}
+
+.freezeButton {
+  margin-left: auto;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-negative);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-negative);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.freezeButton:hover {
+  background: color-mix(in srgb, var(--color-negative) 12%, transparent);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.sectionTitle {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+/* One payment: name + next date on the left, then token, amount and the actions (Figma). */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  min-height: max(56px, calc(76 * var(--u)));
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+}
+
+.paused .nameBlock,
+.paused .amount {
+  opacity: 0.7;
+}
+
+.nameBlock {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+}
+
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.sub {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.pausedTag {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+/* Each payment's amount, read-only (ETH, exact). */
+.amount {
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  white-space: nowrap;
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.revoke {
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-negative);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.revoke:hover {
+  text-decoration: underline;
+}
+
+/* Revoke menu: "Pause autopay" / "Cancel autopay" (Figma). */
+.menuWrap {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.menu button {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-md);
+  text-align: left;
+  color: var(--color-text);
+}
+
+.menu button:hover {
+  background: var(--color-menu-box);
+}
+
+.menu .danger {
+  color: var(--color-negative);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-negative);
+}
+
+/* Past payments: ✓ Completed in green, Sending muted, ✕ Not sent in red; amount in mono on the right. */
+.completed,
+.sending,
+.notSent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-md);
+}
+
+.completed {
+  color: var(--color-positive);
+}
+
+.sending {
+  color: var(--color-text-muted);
+}
+
+.notSent {
+  color: var(--color-negative);
+}
+
+.pastAmount {
+  min-width: calc(120 * var(--u));
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  text-align: right;
+}
+
+/* ---- Phone (Figma "Phone / Scheduled payments"): nav bar, section titles, cards with the amount in a field-like box. ---- */
+:global(:root[data-phone]) .panel {
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .header {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--paws-text);
+}
+
+/* Icon sizes are inline in u (desktop scale); the phone wants fixed px. */
+:global(:root[data-phone]) .back svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+:global(:root[data-phone]) .title {
+  overflow: hidden;
+  color: var(--paws-text);
+  font: 600 20px/25px var(--paws-font);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .section,
+:global(:root[data-phone]) .list {
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .sectionTitle {
+  color: var(--paws-text);
+  font: 600 20px/26px var(--paws-font);
+}
+
+:global(:root[data-phone]) .empty,
+:global(:root[data-phone]) .error {
+  font: 400 16px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .empty {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .error {
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  min-height: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .nameBlock {
+  grid-column: 1;
+  min-width: 0;
+  gap: 8px;
+}
+
+:global(:root[data-phone]) .name {
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .sub {
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .pausedTag {
+  background: var(--paws-border);
+  color: var(--paws-muted);
+  font-size: 14px;
+}
+
+/* Upcoming: Revoke top right, the amount under the name in a 44 px box. */
+:global(:root[data-phone]) .actions {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+}
+
+:global(:root[data-phone]) .revoke {
+  min-height: 44px;
+  margin: -12px -4px -12px 0;
+  padding: 0 4px;
+  color: var(--paws-danger);
+  font: 600 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .amount {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--paws-bg);
+  font: 400 17px/22px var(--paws-mono);
+}
+
+:global(:root[data-phone]) .menu {
+  min-width: 200px;
+  border-color: var(--paws-border);
+  border-radius: 8px;
+  background: var(--paws-surface);
+}
+
+:global(:root[data-phone]) .menu button {
+  min-height: 44px;
+  color: var(--paws-text);
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .menu .danger {
+  color: var(--paws-danger);
+}
+
+/* Past: name and date, then the outcome left and the amount right. */
+:global(:root[data-phone]) .completed,
+:global(:root[data-phone]) .sending,
+:global(:root[data-phone]) .notSent {
+  grid-column: 1;
+  gap: 6px;
+  font: 400 16px/20px var(--paws-font);
+}
+
+:global(:root[data-phone]) .completed {
+  color: var(--paws-success);
+}
+
+:global(:root[data-phone]) .sending {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .notSent {
+  color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) .completed svg,
+:global(:root[data-phone]) .notSent svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+:global(:root[data-phone]) .pastAmount {
+  grid-column: 2;
+  min-width: 0;
+  font: 400 17px/22px var(--paws-mono);
+  white-space: nowrap;
+}

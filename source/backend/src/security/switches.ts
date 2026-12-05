@@ -104,6 +104,19 @@ export interface SessionMemoryOptions {
 
 export const DEFAULT_SESSION_MEMORY: SessionMemoryOptions = { enabled: true, windowTurns: 5, retentionMs: 86_400_000 };
 
+const GuardModelConfig = z.object({
+  /** Folder under models/ holding the ONNX export (onnx/model.onnx + tokenizer files). */
+  model: z.string(),
+  /** Flag when P(malicious) >= threshold. */
+  threshold: z.number().min(0).max(1),
+  /** Model context length, including the 2 special tokens. */
+  maxTokens: z.number().int().min(16).max(512),
+  /** Tokens shared between neighbouring chunks, so an attack split across a boundary is still seen whole. */
+  overlap: z.number().int().min(0),
+  /** Index of the "malicious" class in the model's logits. */
+  maliciousLabelIndex: z.number().int().min(0),
+});
+
 export const SecurityConfig = z.object({
   switches: z.object({
     prompt_guard_input: Mode,
@@ -118,18 +131,9 @@ export const SecurityConfig = z.object({
     /** Prompt Guard on context and preferences before they enter the prompt (no-op until the extractor lands). */
     prompt_guard_context: Mode.optional(),
   }),
-  promptGuard: z.object({
-    /** Folder under models/ holding the ONNX export (onnx/model.onnx + tokenizer files). */
-    model: z.string(),
-    /** Flag when P(malicious) >= threshold. */
-    threshold: z.number().min(0).max(1),
-    /** Model context length, including the 2 special tokens. */
-    maxTokens: z.number().int().min(16).max(512),
-    /** Tokens shared between neighbouring chunks, so an attack split across a boundary is still seen whole. */
-    overlap: z.number().int().min(0),
-    /** Index of the "malicious" class in the model's logits. */
-    maliciousLabelIndex: z.number().int().min(0),
-  }),
+  promptGuard: GuardModelConfig,
+  /** Dedicated guard model for tool outputs (defaults to tool-guard-deberta-xsmall in DEFAULT_CONFIG). */
+  toolGuard: GuardModelConfig.optional(),
   alignmentCheck: z.object({
     /**
      * Folder under models/ holding the judge's ONNX export (onnx/model.onnx + tokenizer files): a 2-label
@@ -155,6 +159,11 @@ export const SecurityConfig = z.object({
     allowedChainIds: z.array(z.number().int().positive()),
     /** Largest single transfer, in ETH. */
     maxValueEth: z.string().regex(/^\d+(\.\d+)?$/),
+    /**
+     * Most ETH one chat message may pay in all, across its payments (postmortem R-005: a plan can't fan one request out
+     * into many sends each under the limit). Unset: `maxValueEth`, the same total Rust allows a batch.
+     */
+    maxMessageTotalEth: z.string().regex(/^\d+(\.\d+)?$/).optional(),
     /** Plain ETH transfers only unless true (no calldata, so no token approvals or contract calls). */
     allowContractCalls: z.boolean(),
     /** How many times the decider may send the LLM back to re-plan before asking the user. */
@@ -188,8 +197,15 @@ export const DEFAULT_CONFIG: SecurityConfig = {
     prompt_guard_context: "on",
   },
   promptGuard: {
-    model: "guard-deberta-xsmall",
-    threshold: 0.9936,
+    model: "prompt-guard-deberta-xsmall",
+    threshold: 0.875,
+    maxTokens: 512,
+    overlap: 128,
+    maliciousLabelIndex: 1,
+  },
+  toolGuard: {
+    model: "tool-guard-deberta-xsmall",
+    threshold: 0.875,
     maxTokens: 512,
     overlap: 128,
     maliciousLabelIndex: 1,
@@ -230,6 +246,11 @@ export function pipelineOptions(cfg: SecurityConfig): PipelineOptions {
 /** The effective session-memory options (defaults filled in). */
 export function sessionMemoryOptions(cfg: SecurityConfig): SessionMemoryOptions {
   return { ...DEFAULT_SESSION_MEMORY, ...cfg.pipeline?.sessionMemory };
+}
+
+/** The effective tool-output guard config, falling back to `promptGuard` for older configs without `toolGuard`. */
+export function toolGuardConfig(cfg: SecurityConfig): SecurityConfig["promptGuard"] {
+  return cfg.toolGuard ?? cfg.promptGuard;
 }
 
 /**

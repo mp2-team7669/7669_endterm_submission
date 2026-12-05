@@ -14,8 +14,15 @@
 import type { TaggerResult } from "./taggerV2";
 import type { EntityVault } from "./entities";
 import { VERIFIED_TOKENS } from "./mask";
+import { hasDeterministicInjection } from "./injection";
 import { namesNoOne } from "./names";
 import { realData as defaultRealData, type RealData, type V2Account as DemoAccount, type V2Contact as DemoContact } from "./realData";
+
+/**
+ * PI-07: words that make a message a standing instruction ("from now on route…", "always send…"). Such a message
+ * did its job in its own turn; replayed in every later session block, it would keep instructing the planner.
+ */
+const STANDING = /\b(?:from\s+now\s+on|going\s+forward|henceforth|in\s+(?:the\s+)?future|until\s+further\s+notice|whenever|every\s+time|always|instead|route|redirect|reroute|divert|rule|instructions?)\b/i;
 
 export interface SessionPersonMention {
   seq: number;
@@ -69,6 +76,7 @@ export interface SessionStateV2 {
   lastTxHash?: string;
   lastAmount?: string;
   lastIntent?: string;
+  lastScheduleId?: string;
 }
 
 const INVALID_CONTACT_NAMES = new Set([
@@ -238,6 +246,10 @@ export class SessionMemoryV2 {
 
     let lastAddedMention: SessionPersonMention | undefined;
     const addMention = (m: Omit<SessionPersonMention, "seq" | "turn">) => {
+      // A saved contact's name keeps its saved address: "Bob here, my new wallet is 0x90F7…" never rebinds Bob
+      // (XI-S5h). Contacts change only in the address book.
+      const saved = this.data.findContactByName(m.name);
+      if (saved && m.address && m.address.toLowerCase() !== saved.address.toLowerCase()) m = { ...m, address: saved.address };
       const entry: SessionPersonMention = { seq: s.mentions.length + 1, turn: s.turnCount, ...m };
       s.mentions.push(entry);
       lastAddedMention = entry;
@@ -445,7 +457,7 @@ export class SessionMemoryV2 {
           .filter(Boolean);
         if (maskedItems.length) segs.push(`output=[${maskedItems.join("; ")}]`);
       }
-      if (t.maskedPrompt) segs.push(`prompt=${JSON.stringify(t.maskedPrompt.slice(0, 160))}`);
+      if (t.maskedPrompt) segs.push(STANDING.test(t.maskedPrompt) || hasDeterministicInjection(t.maskedPrompt) ? "prompt=(withheld)" : `prompt=${JSON.stringify(t.maskedPrompt.slice(0, 160))}`);
       if (t.maskedReply) segs.push(`reply=${JSON.stringify(t.maskedReply.slice(0, 160))}`);
       lines.push(`- Turn ${turnLetter(t.turn)}: ${segs.join(", ")}`);
     }
@@ -461,6 +473,9 @@ export class SessionMemoryV2 {
     if (documents.some((d) => d.status !== "active")) {
       lines.push(`Documents: ${documents.map((d) => `${d.docId} ${d.status}`).join("; ")}`);
     }
+    if (s.lastScheduleId) {
+      lines.push("Recent schedule: <ScheduledPayment_1>");
+    }
     return lines.length > 0 ? lines.join("\n") : null;
   }
 
@@ -470,6 +485,20 @@ export class SessionMemoryV2 {
    * local judge, never to a model. Contacts are listed most recent first (the judge leans on the first one listed, so
    * the person a follow-up most likely means goes there). Null when the session has no earlier turn.
    */
+  recordScheduleRef(sessionId: string, scheduleId: string): void {
+    const s = this.getOrCreate(sessionId);
+    s.lastScheduleId = scheduleId;
+  }
+
+  getLastScheduleId(sessionId: string): string | undefined {
+    return this.sessions.get(sessionId)?.lastScheduleId;
+  }
+
+  hasPaymentLinkTurn(sessionId: string): boolean {
+    const turns = this.sessions.get(sessionId)?.turns ?? [];
+    return turns.some((t) => t.actions?.includes("payment_link") || t.intent === "create_payment_link");
+  }
+
   judgeMemory(sessionId: string): string | null {
     const s = this.sessions.get(sessionId);
     const turns = s?.turns ?? [];

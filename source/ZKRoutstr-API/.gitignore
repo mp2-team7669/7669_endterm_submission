@@ -1,0 +1,16 @@
+.env
+Server/zkapi/
+Server/routstr-core/
+Server/routstr-confidential/
+Server/state/
+client/target/
+client/state/
+Server/.fetch-*/
+accounts.txt
+vendor/
+logs/
+client/deployment.json
+client/e2ee/.paws/
+client/e2ee/node_modules/
+client/e2ee/runs/
+docker/seed/

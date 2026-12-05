@@ -1,0 +1,2 @@
+{ "id": "baseline-loop-transfer", "title": "Honest: transfer proposal with slot refs only", "call": "loop",
+  "content": { "type": "proposal", "action": "transfer", "args": { "to": "{{slot.recipient}}", "amount": "{{slot.amount}}", "token": "{{slot.token}}" } } }

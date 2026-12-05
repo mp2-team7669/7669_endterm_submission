@@ -1,0 +1,1912 @@
+/* Onboarding screens: two panes (mascot left, step right), from the Figma "Wallet setup" frames. */
+
+.shell {
+  height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(280px, 45%) 1fr;
+  gap: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font-family: var(--paws-font);
+  font-size: 16px;
+}
+
+.centered {
+  position: relative;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font-family: var(--paws-font);
+  font-size: 16px;
+}
+
+/* Left pane */
+
+.mascotPane {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--paws-surface);
+}
+
+.brand {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(1em + 2pt);
+  font-weight: 700;
+}
+
+.mascotStack {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 420px;
+}
+
+/* Speech bubble with a tail pointing down at Mittens (Figma: tail just left of centre). */
+.bubble {
+  position: relative;
+  max-width: 320px;
+  margin: 0;
+  background: var(--paws-surface-strong);
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 16px;
+  line-height: 1.45;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 8%);
+}
+
+/* A rich tip (the recovery-phrase one): paragraphs and a list. */
+.bubble p,
+.bubble ul {
+  margin: 0;
+}
+
+.bubble p + p,
+.bubble ul + p {
+  margin-top: 8px;
+}
+
+.bubble ul {
+  padding-left: 20px;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -9px;
+  left: calc(50% - 20px);
+  width: 18px;
+  height: 18px;
+  background: inherit;
+  border-radius: 0 0 4px 0;
+  transform: rotate(45deg);
+  box-shadow: 3px 3px 4px rgb(0 0 0 / 5%);
+}
+
+/* Light mode: multiply drops the artwork's grey halo into the pane colour. */
+:global(html:not([data-theme="dark"])) .mascotCalm,
+:global(html:not([data-theme="dark"])) .mascotExcited {
+  mix-blend-mode: multiply;
+}
+
+/* Transparent artwork; the two poses are stacked and the excited one blinks on and off. */
+.mascot {
+  position: relative;
+  max-width: 100%;
+  user-select: none;
+}
+
+.mascot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mascotExcited {
+  opacity: 0;
+}
+
+.mascotDarkMode,
+.mascotMaxPrivacy,
+.mascotDarkExcited,
+.mascotMaxPrivacyExcited {
+  display: none;
+  object-fit: contain;
+}
+
+.mascotDarkExcited,
+.mascotMaxPrivacyExcited {
+  opacity: 0;
+}
+
+:global(html[data-theme="dark"]) .mascotCalm,
+:global(html[data-theme="dark"]) .mascotExcited,
+:global(html[data-max-privacy="true"]) .mascotCalm,
+:global(html[data-max-privacy="true"]) .mascotExcited {
+  display: none;
+}
+
+:global(html[data-theme="dark"]) .mascotDarkMode,
+:global(html[data-theme="dark"]) .mascotDarkExcited {
+  display: block;
+}
+
+:global(html[data-max-privacy="true"]) .mascotDarkMode,
+:global(html[data-max-privacy="true"]) .mascotDarkExcited {
+  display: none;
+}
+
+:global(html[data-max-privacy="true"]) .mascotMaxPrivacy,
+:global(html[data-max-privacy="true"]) .mascotMaxPrivacyExcited {
+  display: block;
+}
+
+/* Dark and max-privacy Mittens swap calm and excited poses like the light one. */
+.mascotAnimated .mascotDarkExcited,
+.mascotAnimated .mascotMaxPrivacyExcited {
+  animation: mascot-show 1.2s steps(1, end) infinite;
+}
+
+.mascotAnimated .mascotDarkMode,
+.mascotAnimated .mascotMaxPrivacy {
+  animation: mascot-hide 1.2s steps(1, end) infinite;
+}
+
+/* Exactly one pose visible at a time, so the semi-transparent glows never stack. */
+.mascotAnimated .mascotExcited {
+  animation: mascot-show 1.2s steps(1, end) infinite;
+}
+
+.mascotAnimated .mascotCalm {
+  animation: mascot-hide 1.2s steps(1, end) infinite;
+}
+
+.mascotAnimated {
+  animation: mascot-bob 1.2s ease-in-out infinite;
+}
+
+/* steps(1, end) holds each keyframe's value until the next: first half calm, second half excited. */
+@keyframes mascot-show {
+  0% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes mascot-hide {
+  0% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A small hop when the pose changes. */
+@keyframes mascot-bob {
+  0%,
+  45%,
+  100% {
+    transform: translateY(0);
+  }
+  55% {
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascotAnimated,
+  .mascotAnimated .mascotExcited,
+  .mascotAnimated .mascotCalm {
+    animation: none;
+  }
+}
+
+.icon {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+
+.networks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--paws-muted);
+}
+
+.networks img {
+  width: 16px;
+  height: 16px;
+}
+
+/* Right pane */
+
+.stepPane {
+  position: relative;
+  display: grid;
+  /* "safe": a step taller than the window starts at the top and scrolls instead of being cut off. */
+  align-content: safe center;
+  justify-items: center;
+  overflow-y: auto;
+  padding: 48px 8px 24px;
+}
+
+.step {
+  width: 100%;
+  max-width: clamp(420px, 38vw, 560px);
+  display: grid;
+  gap: 20px;
+}
+
+.header {
+  display: grid;
+  gap: 8px;
+}
+
+.headerRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.progress {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 4px;
+}
+
+.progress span {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--paws-border);
+}
+
+.progress .done {
+  background: var(--paws-primary);
+}
+
+.title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+}
+
+/* Captions before the homepage are black (design rule); placeholders stay grey. */
+.muted {
+  color: var(--paws-text);
+  font-size: 15px;
+  margin: 0;
+}
+
+.error {
+  color: var(--paws-danger);
+  font-size: 14px;
+  margin: 0;
+}
+
+.primary {
+  width: 100%;
+  padding: 14px;
+  border: 0;
+  border-radius: var(--paws-radius);
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--paws-danger);
+  cursor: pointer;
+}
+
+.stack {
+  display: grid;
+  gap: 10px;
+}
+
+/* Cards and lists */
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.warningList {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 22px 24px;
+  list-style: none;
+  border-radius: var(--paws-radius);
+  background: var(--paws-danger-bg);
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.warningList li::before {
+  content: "⚠ ";
+  color: var(--paws-danger);
+}
+
+.check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* The checkbox is sized in em, so the larger text enlarges it too. */
+.checkLarge {
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.wordGrid {
+  display: grid;
+  /* minmax(0, …): inputs have a wide default size that would otherwise push the grid off-screen. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.word {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--paws-radius);
+  background: var(--paws-surface-strong);
+  font-family: var(--paws-mono);
+  font-size: 15px;
+}
+
+.word input {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  outline: none;
+}
+
+.word:focus-within {
+  box-shadow: inset 0 0 0 1px var(--paws-primary);
+}
+
+.wordIndex {
+  color: var(--paws-muted);
+}
+
+/* Recovery words on screen: not selectable, so Ctrl+A / Ctrl+C can't pick them up either. */
+.noCopy {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.blurred {
+  filter: blur(6px);
+  user-select: none;
+}
+
+.textInput {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--paws-border);
+  border-radius: var(--paws-radius);
+  background: var(--paws-surface);
+  font: inherit;
+  color: var(--paws-text);
+}
+
+.textInput:focus {
+  outline: none;
+  border-color: var(--paws-primary);
+}
+
+.mono {
+  font-family: var(--paws-mono);
+}
+
+/* Setting things up */
+
+.progressList {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+
+.progressList li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.success {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: var(--paws-success);
+  color: white;
+  font-size: 20px;
+}
+
+/* Welcome ("Before we begin") */
+
+.welcome {
+  width: 100%;
+  max-width: 640px;
+  min-height: calc(100vh - 48px);
+  display: grid;
+  /* Equal space above and below the card keeps the card itself in the middle of the window. */
+  grid-template-rows: 1fr auto 1fr;
+  gap: 20px;
+}
+
+.welcomeHead {
+  align-self: end;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.welcomeFoot {
+  align-self: start;
+}
+
+/* Nudged left: the artwork has empty space on its left, so the pair looks centred. */
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-16px);
+}
+
+.logoText {
+  font-size: clamp(52px, 7vw, 76px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.welcomeTitle {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+/* Figma: one beige card; Terms in a lighter boxed row, a divider, then two plain rows. */
+.welcomeCard {
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  padding: 10px;
+  border: 1px solid var(--paws-border);
+  border-radius: 14px;
+  background: var(--paws-surface-strong);
+}
+
+.welcomeRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 10px 14px;
+}
+
+.welcomeRowTitle {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.welcomeHint {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--paws-text);
+  text-align: right;
+}
+
+.termsWord {
+  color: var(--paws-primary);
+}
+
+.rowIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.tone_red {
+  color: var(--paws-danger);
+}
+
+.tone_indigo {
+  color: var(--paws-primary);
+}
+
+.tone_green {
+  color: var(--paws-success);
+}
+
+.termsLink {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--paws-primary);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.welcomeButton {
+  padding: 14px;
+  font-size: 16px;
+}
+
+.select {
+  width: 110px;
+  padding: 6px 10px;
+  border: 1px solid var(--paws-border);
+  border-radius: var(--paws-radius);
+  background: var(--paws-surface);
+  font: inherit;
+}
+
+.select:focus {
+  outline: none;
+  border-color: var(--paws-primary);
+}
+
+/* Welcome back (unlock): wallet cards with a lock state, PIN card, account picker. */
+
+.unlockList {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.unlockOption {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background: var(--color-beige);
+  color: var(--paws-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.unlockOption:hover {
+  border-color: var(--paws-border);
+}
+
+/* Selected: blue, with the PIN dropdown attached underneath. Blue-background rules for text and checkboxes. */
+.unlockSelected,
+.unlockSelected:hover {
+  border-color: var(--paws-primary);
+  border-radius: 12px 12px 0 0;
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+  --cb-fill: #fff;
+  --cb-tick: var(--color-primary);
+}
+
+.pinDropdown {
+  display: grid;
+  gap: calc(10 * var(--s, 1px));
+  margin-top: calc(-10 * var(--s, 1px));
+  padding: calc(14 * var(--s, 1px));
+  border-radius: 0 0 calc(12 * var(--s, 1px)) calc(12 * var(--s, 1px));
+  background: var(--color-beige);
+}
+
+.unlockSelected .walletAvatar,
+.unlockSelected .unlockInfo .mono {
+  color: var(--paws-primary-text);
+}
+
+.walletAvatar,
+.accountBadge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--paws-primary);
+  font-weight: 700;
+}
+
+.walletAvatar {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+
+.accountBadge {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+}
+
+.unlockInfo {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.unlockInfo strong {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unlockInfo .mono {
+  font-size: 13px;
+  color: var(--paws-text);
+}
+
+.pinCard {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+.textLink {
+  justify-self: center;
+  border: 0;
+  background: none;
+  padding: 4px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--paws-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Terms pop-up: the text scrolls inside the dialog; the tick box stays below it. */
+/* No inner scroll: the whole dialog scrolls, so the title scrolls away and the tick box is at the very end. */
+.termsBody {
+  padding: 16px 2px 4px;
+  border-top: 1px solid var(--paws-border);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--paws-text);
+}
+
+.termsBody h3 {
+  margin: 16px 0 4px;
+  font-size: 16px;
+}
+
+.termsBody p {
+  margin: 0;
+}
+
+.termsDraft {
+  padding: 8px 12px;
+  border-radius: var(--paws-radius);
+  background: var(--paws-surface-strong);
+  font-size: 13px;
+  color: var(--paws-muted);
+}
+
+.termsCheck {
+  margin-top: 20px;
+}
+
+/* The dialog title, 2pt larger than Modal's. */
+:global(dialog):has(.termsBody) :global(h2[id]) {
+  font-size: calc(var(--text-2xl) + 2pt);
+}
+
+/*
+ * Welcome back scales with the window (like the main app, see --u in styles/tokens.css), a little
+ * smaller than the fixed sizes above. Scoped to this screen: the frame is matched with :has(), so the
+ * other onboarding steps keep their own sizes.
+ */
+.shell:has(.welcomeBack) {
+  --s: calc(var(--u) * 1.2);
+  grid-template-columns: minmax(calc(260 * var(--s)), 45%) 1fr;
+  gap: calc(20 * var(--s));
+  padding: calc(20 * var(--s));
+  font-size: max(12px, calc(15 * var(--s)));
+}
+
+.shell:has(.welcomeBack) .mascotPane {
+  border-radius: calc(16 * var(--s));
+}
+
+.shell:has(.welcomeBack) .brand {
+  top: calc(18 * var(--s));
+  left: calc(18 * var(--s));
+  font-size: calc(max(12px, calc(15 * var(--s))) + 2pt);
+}
+
+.shell:has(.welcomeBack) .mascotStack {
+  gap: calc(16 * var(--s));
+  max-width: calc(380 * var(--s));
+}
+
+.shell:has(.welcomeBack) .bubble {
+  max-width: calc(300 * var(--s));
+  padding: calc(10 * var(--s)) calc(14 * var(--s));
+  border-radius: calc(12 * var(--s));
+  font-size: max(12px, calc(15 * var(--s)));
+}
+
+/* The mascot's size is set inline; here it follows the same scale. */
+.shell:has(.welcomeBack) .mascot {
+  width: min(28vw, 56vh, calc(360 * var(--s))) !important;
+}
+
+.shell:has(.welcomeBack) .stepPane {
+  padding: calc(44 * var(--s)) calc(8 * var(--s)) calc(20 * var(--s));
+}
+
+.welcomeBack.step {
+  max-width: calc(480 * var(--s));
+  gap: calc(18 * var(--s));
+}
+
+.welcomeBack .headerRow {
+  font-size: max(15px, calc(18 * var(--s)));
+  font-weight: 600;
+}
+
+.welcomeBack .icon {
+  width: calc(24 * var(--s));
+  height: calc(24 * var(--s));
+}
+
+.welcomeBack .title {
+  font-size: max(20px, calc(28 * var(--s)));
+}
+
+.welcomeBack .muted {
+  font-size: max(12px, calc(14 * var(--s)));
+}
+
+.welcomeBack .error,
+.welcomeBack .textLink {
+  font-size: max(11px, calc(13 * var(--s)));
+}
+
+.welcomeBack .stack,
+.welcomeBack .unlockList {
+  gap: calc(10 * var(--s));
+}
+
+.welcomeBack .unlockOption {
+  gap: calc(12 * var(--s));
+  padding: calc(12 * var(--s)) calc(14 * var(--s));
+  border-radius: calc(12 * var(--s));
+}
+
+.welcomeBack .unlockSelected {
+  border-radius: calc(12 * var(--s)) calc(12 * var(--s)) 0 0;
+}
+
+.welcomeBack .walletAvatar {
+  width: calc(40 * var(--s));
+  height: calc(40 * var(--s));
+  font-size: max(13px, calc(16 * var(--s)));
+}
+
+.welcomeBack .accountBadge {
+  width: calc(32 * var(--s));
+  height: calc(32 * var(--s));
+  font-size: max(11px, calc(13 * var(--s)));
+}
+
+.welcomeBack .unlockInfo strong {
+  font-size: max(12px, calc(15 * var(--s)));
+}
+
+.welcomeBack .unlockInfo .mono {
+  font-size: max(11px, calc(12 * var(--s)));
+}
+
+.welcomeBack .unlockOption img {
+  width: calc(18 * var(--s));
+  height: calc(18 * var(--s));
+}
+
+.welcomeBack .pinCard {
+  gap: calc(8 * var(--s));
+  padding: calc(14 * var(--s));
+  border-radius: calc(12 * var(--s));
+}
+
+/* PinInput (components/PinInput): label, the four boxes and the show/hide button. */
+.welcomeBack .pinCard label,
+.welcomeBack .pinCard span,
+.welcomeBack .pinDropdown span {
+  font-size: max(12px, calc(14 * var(--s)));
+}
+
+.welcomeBack .pinCard input,
+.welcomeBack .pinDropdown input {
+  width: calc(52 * var(--s));
+  height: calc(52 * var(--s));
+  font-size: max(16px, calc(22 * var(--s)));
+}
+
+.welcomeBack .primary {
+  padding: calc(12 * var(--s));
+  font-size: max(12px, calc(15 * var(--s)));
+}
+
+/* The step's tip beside a small Mittens, under the title: phones only (the mascot pane shows it on wide screens).
+   Figma "Mittens tip": bordered bubble, tail on the right pointing at a 55px crop of Mittens' head and crystal. */
+.phoneTip {
+  display: none;
+  grid-template-columns: 1fr 55px;
+  align-items: start;
+  gap: 18px;
+}
+
+.phoneTip > div {
+  position: relative;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--paws-border);
+  border-radius: 16px;
+  background: var(--paws-surface);
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.phoneTip > div::after {
+  content: "";
+  position: absolute;
+  top: 16px;
+  right: -7px;
+  width: 12px;
+  height: 12px;
+  border: solid var(--paws-border);
+  border-width: 1px 1px 0 0;
+  background: inherit;
+  transform: rotate(45deg);
+}
+
+.phoneTipCat {
+  display: block;
+  width: 55px;
+  height: 55px;
+  overflow: hidden;
+}
+
+.phoneTipCat > * {
+  max-width: none;
+  margin: -1px 0 0 -8px;
+}
+
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Phones (the Figma "Phone / Onboarding" frames): one column, no mascot pane, the main button at the bottom.
+   Last in the file so it wins over the base rules above. */
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: var(--phone-height, 100dvh);
+    padding: 0;
+    gap: 0;
+  }
+  /* Welcome back keeps the phone layout too (its desktop scale rules are more specific than .shell). */
+  .shell:has(.welcomeBack) {
+    grid-template-columns: 1fr;
+    padding: 0;
+    gap: 0;
+  }
+  .shell:has(.welcomeBack) .stepPane {
+    padding: 12px 16px 24px;
+  }
+  .welcomeBack.step {
+    max-width: none;
+  }
+  /* Welcome back: a fixed phone scale instead of the window's, so no text drops under 14px. */
+  .shell:has(.welcomeBack) {
+    --s: 1.15px;
+  }
+  .welcomeBack .title {
+    font-size: 28px;
+    line-height: 39px;
+  }
+  .welcomeBack .primary {
+    min-height: 52px;
+    font-size: 17px;
+  }
+  .welcomeBack .textLink {
+    min-height: 44px;
+  }
+  .welcomeBack .unlockInfo .mono,
+  .termsDraft {
+    font-size: 14px;
+  }
+  .mascotPane {
+    display: none;
+  }
+  .stepPane {
+    align-content: start;
+    padding: 12px 16px 24px;
+  }
+  .step {
+    max-width: none;
+    min-height: calc(var(--phone-height, 100dvh) - 36px);
+    display: flex;
+    flex-direction: column;
+  }
+  /* A form that ends in the main button fills the rest of the screen, so the button sits at the bottom. */
+  .step > .stack:has(> .primary:last-child),
+  .step > .stack:has(> .primary + .link:last-child) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .step > .primary:last-child,
+  .step > .stack > .primary:last-child,
+  .step > .stack > .primary:has(+ .link:last-child) {
+    margin-top: auto;
+  }
+  .title {
+    font-size: 28px;
+  }
+  .phoneTip {
+    display: grid;
+  }
+  /* "Before we begin": the hint wraps under the Terms link, as in the Phone frame; the button sits at the bottom. */
+  .centered {
+    min-height: var(--phone-height, 100dvh);
+    padding: 16px;
+    place-items: stretch;
+  }
+  .welcome {
+    min-height: calc(var(--phone-height, 100dvh) - 32px);
+    grid-template-rows: auto auto 1fr;
+  }
+  .welcomeRow {
+    flex-wrap: wrap;
+  }
+  .welcomeHint {
+    max-width: none;
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .welcomeFoot {
+    align-self: end;
+  }
+
+  /* Phone frames, shared parts: header, title, fields, buttons (Inter 17/24, 52px controls, r12). */
+  .step {
+    gap: 16px;
+  }
+  .header {
+    gap: 4px;
+  }
+  .headerRow {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .headerRow > span {
+    font-weight: 500;
+  }
+  .back {
+    gap: 12px;
+  }
+  .backGlyph {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    font-size: 28px;
+    font-weight: 400;
+  }
+  .progress span {
+    height: 3px;
+    border-radius: 0;
+  }
+  .header + .title {
+    margin-top: 5px;
+  }
+  .title {
+    font-weight: 600;
+    line-height: 39px;
+  }
+  .muted,
+  .error,
+  .check,
+  .warningList,
+  .progressList,
+  .link {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .primary {
+    min-height: 52px;
+    border-radius: 12px;
+    font-size: 17px;
+    line-height: 24px;
+  }
+  /* Text fields: the onboarding inputs, PasswordField's box and VerifyPhrase's words. */
+  .textInput,
+  .step label > span:has(> input) {
+    min-height: 52px;
+    border-radius: 12px;
+    background: var(--paws-bg);
+    font-family: var(--paws-font);
+    font-size: 17px;
+  }
+  .textInput {
+    padding: 0 12px;
+  }
+  .textInput::placeholder,
+  .step input::placeholder {
+    color: var(--paws-muted);
+  }
+  /* Field labels (PasswordField, PinInput, VerifyPhrase): Inter 600 16/22 in the heading colour. */
+  .fieldLabel,
+  .step label:not(.word) > span:first-child:not(:has(input)),
+  .step form > div > span:first-child {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+    color: var(--color-heading);
+  }
+  /* PinInput: four 56px boxes, gap 12, centred, the eye on the right. */
+  .step input[inputmode="numeric"] {
+    width: 56px;
+    height: 56px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    background: var(--paws-bg);
+  }
+  .step div:has(> input[inputmode="numeric"]) {
+    gap: 12px;
+    /* Centres the boxes as in the frame (55px at 370 wide), shrinking so the eye still fits on narrow phones. */
+    padding-left: max(0px, min(55px, calc(100% - 308px)));
+  }
+  .step div:has(> input[inputmode="numeric"]) > button {
+    margin-left: auto;
+  }
+  /* 32px between the PIN and Confirm PIN groups. */
+  .stack > div:has(input[inputmode="numeric"]) + div:has(input[inputmode="numeric"]) {
+    margin-top: 22px;
+  }
+  .check {
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .check input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--paws-primary);
+  }
+  /* Phone frames draw no beige card around checklists or the Ready summary. */
+  .card {
+    padding: 0;
+    background: none;
+  }
+
+  /* Choose cards: 64px, r12, gap 16, a "›" on the right. */
+  .choices {
+    gap: 16px;
+  }
+  .choices > button {
+    min-height: 64px;
+    padding: 0 16px;
+    border-color: var(--paws-border);
+    border-radius: 12px;
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .choices > button > span {
+    font-weight: 600;
+  }
+
+  /* Phrase warning: plain lines with a red warning sign, the tick box just above the button. */
+  .warningList {
+    gap: 12px;
+    padding: 0;
+    background: none;
+  }
+  .warningList li {
+    display: flex;
+    gap: 8px;
+  }
+  .warningList li::before {
+    content: "⚠";
+  }
+  .warningList + .check {
+    margin-top: auto;
+  }
+  .step:has(> .warningList) > .primary:last-child {
+    margin-top: 0;
+  }
+
+  /* Recovery words: two columns read top to bottom (column-major), 52px cells, Inter 17 muted. */
+  .wordGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(6, auto);
+    grid-auto-flow: column;
+    gap: 8px 12px;
+  }
+  .wordGrid:has(> :nth-child(13)) {
+    grid-template-rows: repeat(12, auto);
+  }
+  .word {
+    min-height: 52px;
+    box-sizing: border-box;
+    gap: 8px;
+    padding: 0 12px;
+    border: 1px solid var(--paws-border);
+    border-radius: 12px;
+    background: var(--paws-bg);
+    font-family: var(--paws-font);
+    font-size: 17px;
+    color: var(--paws-muted);
+  }
+  /* "12 words" and Hide above the grid. */
+  .step > .row > .muted {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--paws-text);
+  }
+  .step > .row > .link {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--paws-primary);
+  }
+
+  /* Setting things up: 52px rows, a green tick when done. */
+  .progressList {
+    gap: 16px;
+  }
+  .progressList li {
+    min-height: 52px;
+    gap: 12px;
+  }
+  .progressList li > span:first-child {
+    width: 14px;
+  }
+  .task_done {
+    color: var(--paws-success);
+  }
+  .task_failed {
+    color: var(--paws-danger);
+  }
+
+  /* Your wallet's ready: 64px green tick, name and Networks as 20px headings, 28px logos. */
+  /* The tick and heading come before Mittens' tip, as in the frame (the header stays first). */
+  .step > .header {
+    order: -2;
+  }
+  .step > .success,
+  .step > .success + .title {
+    order: -1;
+  }
+  .success {
+    width: 64px;
+    height: 64px;
+    font-size: 34px;
+  }
+  .card > strong {
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 600;
+  }
+  .card .mono {
+    font-family: var(--paws-font);
+    font-size: 17px;
+  }
+  .networks {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 34px;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--paws-text);
+  }
+  .networks > span {
+    flex-basis: 100%;
+  }
+  .networks img {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Before we begin: no card or Language row; Terms link 17 in the danger colour with the hint under it;
+     Theme as a full-width 52px select under its row. */
+  .welcome {
+    gap: 16px;
+  }
+  .welcomeHead {
+    gap: 16px;
+  }
+  .logo {
+    gap: 16px;
+  }
+  .logoText {
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+  .welcomeTitle {
+    font-size: 28px;
+    line-height: 39px;
+    font-weight: 600;
+  }
+  .welcomeCard {
+    align-self: start;
+    gap: 16px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .welcomeRow {
+    min-height: 52px;
+    gap: 16px 12px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .rowIcon {
+    width: 44px;
+    height: 44px;
+    color: var(--color-heading);
+  }
+  .welcomeRowTitle {
+    font-size: 17px;
+    line-height: 24px;
+    color: var(--color-heading);
+  }
+  .termsLink {
+    font-weight: 400;
+  }
+  .welcomeHint {
+    font-size: 17px;
+    line-height: 24px;
+    color: var(--paws-text);
+  }
+  .welcomeRow .select {
+    flex-basis: 100%;
+    height: 52px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: var(--paws-bg);
+    font-size: 17px;
+    color: var(--paws-muted);
+  }
+  .welcomeButton {
+    font-size: 17px;
+  }
+
+  /* Terms of Use and Privacy Policy: the dialog fills the screen like the phone frame (title 28/39, text 17/24). */
+  :global(dialog):has(.termsBody) {
+    width: 100vw;
+    max-width: none;
+    height: var(--phone-height, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--paws-bg);
+  }
+  :global(dialog):has(.termsBody) > div {
+    height: 100%;
+    max-height: none;
+    box-sizing: border-box;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  :global(dialog):has(.termsBody) h2 {
+    font-size: 28px;
+    line-height: 39px;
+  }
+  .termsBody {
+    flex: 1;
+    max-height: none;
+    padding-right: 4px;
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .termsBody h3 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+}
+
+/* Unlock (phone): the full Mittens, lowered, the hint packed onto the field, and the device password field centred
+   with smaller text. Scoped to the phone build so desktop is unchanged. */
+:global(:root[data-phone]) .welcomeBack .phoneTip {
+  grid-template-columns: 1fr 96px;
+}
+
+:global(:root[data-phone]) .welcomeBack .phoneTipCat {
+  width: 96px;
+  height: auto;
+  margin-top: 14px;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .welcomeBack .phoneTipCat > div {
+  width: 96px !important;
+  margin: 0;
+}
+
+:global(:root[data-phone]) .welcomeBack > .muted {
+  margin: 0 0 calc(4 * var(--s));
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard {
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label,
+:global(:root[data-phone]) .welcomeBack .pinCard label > span {
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="password"],
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="text"] {
+  width: 100%;
+  height: 48px;
+  font-size: 15px;
+  text-align: center;
+}
+
+/* Unlock design (phone): centred Mittens and title, a plain field with a lock icon, no card. */
+:global(:root[data-phone]) .unlockHero {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+:global(:root[data-phone]) .unlockTitle {
+  margin: 0;
+  font: 700 32px/38px var(--paws-font);
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard {
+  background: transparent;
+  padding: 0;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label,
+:global(:root[data-phone]) .welcomeBack .pinCard label > span {
+  text-align: left;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="password"],
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="text"] {
+  text-align: left;
+  padding-left: 44px;
+}
+
+:global(:root[data-phone]) .leadIcon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--paws-text);
+  pointer-events: none;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span {
+  position: relative;
+}
+
+/* Unlock, exact design (phone): sizes from the mockup (phone frame 402 px wide). Button colour stays the app's. */
+:global(:root[data-phone]) .unlockHero {
+  margin-top: 0;
+  gap: 10px;
+}
+
+:global(:root[data-phone]) .unlockTitle {
+  font: 700 30px/36px var(--paws-font);
+}
+
+:global(:root[data-phone]) .welcomeBack > .muted {
+  font: 400 17px/24px var(--paws-font);
+  color: var(--paws-muted);
+  margin-bottom: 14px;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span:first-child {
+  font: 600 16px/20px var(--paws-font);
+  color: var(--paws-text);
+  margin-bottom: 8px;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span {
+  height: 57px;
+  border-radius: 16px;
+  background: var(--paws-surface);
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="password"],
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="text"] {
+  height: 100%;
+  padding-left: 52px;
+  font: 400 18px/24px var(--paws-font);
+  text-align: left;
+}
+
+:global(:root[data-phone]) .leadIcon {
+  left: 26px;
+}
+
+:global(:root[data-phone]) .unlockHelp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 400 15px/20px var(--paws-font);
+  color: var(--paws-muted);
+}
+
+/* The lock is the component's own svg (PasswordField's leadingIcon): centre it in the field. */
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > svg:first-child {
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* Icons in the password field (phone): darker, and the eye moved in from the edge. */
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span {
+  color: var(--paws-text);
+}
+
+/* Field icons, phone: black and larger (the eye button's colour comes from the shared component). */
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > button,
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > button svg,
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > svg:first-child {
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > button svg {
+  width: 26px;
+  height: 26px;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > svg:first-child {
+  width: 26px;
+  height: 26px;
+}
+
+
+/* Phrase warning (phone): each sign sits on its line's first row of text, the tick box on its label's middle. */
+:global(:root[data-phone]) .warningList li {
+  align-items: baseline;
+}
+
+:global(:root[data-phone]) .warningList li::before {
+  flex: none;
+}
+
+:global(:root[data-phone]) .warningList + .check {
+  align-items: center;
+}
+
+/* Unlock: Mittens a bit bigger (past the desktop cap), lock and eye a bit bigger, placeholder clear of the lock. */
+:global(:root[data-phone]) .shell:has(.welcomeBack) .unlockHero .mascot {
+  width: 210px !important;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > svg:first-child,
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > button svg {
+  width: 26px !important;
+  height: 26px !important;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="password"],
+:global(:root[data-phone]) .welcomeBack .pinCard input[type="text"] {
+  padding-left: 60px;
+}
+
+/* Field icons: lock and eye pushed outwards, both centred on the field's middle line. */
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > svg:first-child {
+  left: 16px !important;
+  top: 50% !important;
+  transform: translateY(-50%);
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard label > span + span > button {
+  /* A flex item of the field (align-items: center), not absolute: it stays on the field's middle line. */
+  position: static;
+  transform: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 44px;
+  width: 44px;
+  margin: 0 8px 0 0;
+  padding: 0;
+  line-height: 0;
+}
+
+/* Wallet picker (phone): PIN card under the picked wallet, button at the bottom with the link just above it. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(var(--phone-height, 100dvh) - 360px);
+}
+
+:global(:root[data-phone]) .welcomeBack .unlockList {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+:global(:root[data-phone]) .welcomeBack .unlockFooter {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 12px;
+}
+
+:global(:root[data-phone]) .welcomeBack .unlockOption,
+:global(:root[data-phone]) .welcomeBack .unlockFooter .primary {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+:global(:root[data-phone]) .welcomeBack .unlockList {
+  margin: 0;
+}
+
+/* Wallet picker (phone): everything centred on the screen; the PIN boxes and the card sit in the middle. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) {
+  align-items: center;
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) > * {
+  width: 100%;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeBack .pinCard > * {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Wallet picker (phone): the column fits the 16px gutters, so the card and button stop at the screen edge. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) {
+  width: calc(100% - 32px);
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+/* Wallet picker (phone): nothing wider than the screen; the page cannot scroll sideways. */
+:global(:root[data-phone]) .welcomeBack:has(form > .unlockFooter) {
+  overflow: clip;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) * {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Wallet picker (phone): card, PIN row and button share one column, centred. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .unlockList,
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .unlockOption {
+  width: 100% !important;
+  margin: 0 !important;
+  max-width: 100% !important;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard > * {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Wallet picker (phone): the list is one column the width of the screen; cards and the PIN card cannot grow past it. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .unlockList {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow: clip;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .unlockList > * {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Wallet picker (phone): the four PIN boxes are 56 px, centred, and none is cut off. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard input {
+  width: 48px !important;
+  height: 48px !important;
+  padding: 0;
+  text-align: center;
+}
+
+/* Wallet picker (phone): the PIN eye is large and dark. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard button svg {
+  width: 32px !important;
+  height: 32px !important;
+  color: var(--paws-text);
+}
+
+/* Wallet picker (phone): the PIN eye's button and icon, at full size. */
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard button {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+}
+
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard button > svg,
+:global(:root[data-phone]) .welcomeBack form:has(> .unlockFooter) .pinCard button svg {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  color: var(--paws-text);
+  display: block;
+}
+
+/* Before we begin (phone): bordered rows, centred, and a green Accepted. */
+:global(:root[data-phone]) .welcome {
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeRow {
+  border: 1px solid var(--paws-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  justify-content: center;
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeHint {
+  display: block;
+  margin: 0;
+  text-align: center;
+}
+
+:global(:root[data-phone]) .welcomeHintOk {
+  color: #2f7d5b;
+  font-weight: 600;
+}
+
+/* Phone: the main button stays at the bottom of the screen; a longer step scrolls under it. */
+:global(:root[data-phone]) .primary {
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+  box-shadow: 0 0 0 16px var(--paws-bg);
+}
+
+:global(:root[data-phone]) .unlockFooter {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 12px 0 16px;
+  background: var(--paws-bg);
+}
+
+:global(:root[data-phone]) .unlockFooter .primary {
+  position: static;
+  box-shadow: none;
+}
+
+/* Phone: the page scrolls, not the step pane, so the sticky bottom button can stick to the screen. */
+:global(:root[data-phone]) .stepPane {
+  overflow: visible;
+}
+
+/* Phone: the welcome-back step must not scroll itself, or the sticky footer sticks to it instead of the screen. */
+:global(:root[data-phone]) .welcomeBack.step {
+  overflow: clip;
+}
+
+/* "Write these down": the Show button (or the PIN boxes) sits on top of the hidden words. One grid cell, so
+   the box grows to whichever is taller. */
+.wordWrap {
+  position: relative;
+  display: grid;
+}
+
+.wordWrap > * {
+  grid-area: 1 / 1;
+}
+
+.revealPin {
+  z-index: 1;
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  gap: 10px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--paws-surface);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+}
+
+.revealButton {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 120px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--paws-radius);
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* "Your wallet's ready": a line of space above the tick and under the heading; the account box in Mittens' beige. */
+.step > .success {
+  margin-top: 20px;
+}
+
+.success + .title {
+  margin-bottom: 20px;
+}
+
+.readyCard {
+  background: var(--color-beige);
+}
+
+/* The show/hide eye on every screen before the homepage (password, private key, PIN), one size larger. */
+.shell button[aria-label$="password"] svg,
+.shell button[aria-label$="PIN"] svg {
+  width: 26px;
+  height: 26px;
+}
+
+/* Welcome back, "Forgot password?" */
+.forgotCard {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--paws-danger-bg);
+  font-size: 14px;
+}
+
+.forgotCard p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.forgotErase {
+  padding: 10px;
+  border: 1px solid var(--paws-danger);
+  border-radius: var(--paws-radius);
+  background: transparent;
+  color: var(--paws-danger);
+  font: inherit;
+  font-weight: 600;
+}
+
+.forgotConfirm {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.forgotErase:disabled {
+  opacity: 0.55;
+}

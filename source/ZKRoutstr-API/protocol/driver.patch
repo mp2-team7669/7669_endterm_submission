@@ -1,0 +1,324 @@
+PAWS client patch to routstr-confidential's reference driver (crypto/client), at commit
+5e89c2ede8b117558501965bfde47565b752c2f1. Applied by backend/scripts/build-routstr.mjs; client side only.
+Goal 261130-client-side-routstr-node (Design C), plus ZKRoutstr-API (goal 261201-zkroutstr-e2ee-server).
+
+- driver.ts --serve: one HTTP/2 connection; each request's content (PAWS's messages, temperature,
+  response_format, the E2EE keys) arrives as one JSON line on stdin; one RESULT line per settled
+  request (receipt, the exact request and reply bytes for the signature check); CLOSED at the end.
+- The E2EE header fields after the fixed request block (x-signing-algo, x-encryption-version,
+  x-encrypt-all-fields, x-model-pub-key, x-client-pub-key, x-no-aliasing); refused unless the offer
+  has "e2ee": true. No fallback to HTTP/1.1.
+- --tls-pin: the provider's TLS key must hash to the attested fingerprint before any request byte.
+- --offer-file: the offer the caller already verified. CU_AUTH: the credential without a CLI argument.
+- h2.ts requestBlock(extra), ctx.ts nextRequest/afterRequest hooks, driver-h2.ts calls them.
+
+- --nonce-c <64 hex>: the setup nonce a zkAPI credential binds (ZKRoutstr-API/protocol/README.md section 4); one proof pays for the connection.
+--- a/crypto/client/src/ctx.ts	2026-12-01 00:26:48
++++ b/crypto/client/src/ctx.ts	2026-12-01 00:26:48
+@@ -31,6 +31,8 @@
+   suffix: Uint8Array
+   canonicalSuffix: string
+   image?: ImageTerms
++  /** Header fields after the fixed block (`h2.ts` requestBlock `extra`). */
++  headers?: readonly [string, string][]
+ }
+ 
+ export interface Ctx {
+@@ -61,6 +63,10 @@
+   refuseFirst: boolean
+   /** Test hook: runs before `request` n is sent (e.g. to name a newer offer in it). */
+   beforeRequest?: (n: number) => Promise<void>
++  /** Serve mode: wait for request n's content before it is built; false ends the connection's requests. */
++  nextRequest?: (n: number) => Promise<boolean>
++  /** Serve mode: request n is settled (its result, with the exact request and response bytes). */
++  afterRequest?: (r: any) => void
+   /** Test hook: `request` n was refused; true = send it again with the same `n` (the connection is still usable). */
+   onRefused?: (n: number, m: any, attempt: number) => Promise<boolean>
+   /** Adversarial mode and the request it applies to. */
+--- a/crypto/client/src/driver-h2.ts	2026-12-01 00:26:48
++++ b/crypto/client/src/driver-h2.ts	2026-12-01 00:26:48
+@@ -433,7 +433,7 @@
+     // The records of the request: HEADERS, then DATA frames.
+     type Plan = { content: Uint8Array; pub: [number, number][]; raw?: Uint8Array; data: number }
+     const plan: Plan[] = []
+-    const headers = frame(FRAME.HEADERS, FLAG.END_HEADERS, stream, requestBlock(host, path))
++    const headers = frame(FRAME.HEADERS, FLAG.END_HEADERS, stream, requestBlock(host, path, b.headers))
+     plan.push({ content: headers, pub: [[0, headers.length + 1]], data: -1 })
+     const parts = splitBody(b.body, suffixLen, ctx.chunk)
+     const dataRec = (part: Uint8Array, last: boolean): Plan => {
+@@ -663,6 +663,10 @@
+       at: { start: cur.tStart, released: cur.tReleased, first_data: cur.tFirstData },
+       proofs: this.proofs.slice(proofs0),
+       bytes: delta,
++      // Serve mode: the exact bytes, for the provider's signature over the request and the response.
++      ...(ctx.afterRequest
++        ? { request_b64: Buffer.from(b.body).toString('base64'), response_b64: Buffer.from(concat(...cur.parts.map((p) => p.data))).toString('base64') }
++        : {}),
+     }
+   }
+ 
+@@ -1119,6 +1123,7 @@
+   const results: any[] = []
+   let adv: any
+   for (let n = from; n <= ctx.requests; n++) {
++    if (ctx.nextRequest && !(await ctx.nextRequest(n))) break
+     if (n > from && ctx.pauseMs > 0) {
+       console.log(`[client ${s.label}] idle for ${ctx.pauseMs} ms before request ${n}`)
+       await Promise.race([sleep(ctx.pauseMs), s.errP, conn.failP])
+@@ -1131,6 +1136,7 @@
+         break
+       }
+       results.push(r)
++      ctx.afterRequest?.(r)
+       // Settled and the connection stays: idle until the next request.
+       if (r.status < 400 && !r.refusal && !attack) topup()
+       console.log(
+--- a/crypto/client/src/driver.ts	2026-12-01 00:26:48
++++ b/crypto/client/src/driver.ts	2026-12-01 01:08:42
+@@ -80,6 +80,7 @@
+ // was not refused, 6 node_protocol_outdated, 7 upgrade_required (the peer refused our protocol version).
+ 
+ import { randomUUID, createHash } from 'node:crypto'
++import { X509Certificate } from 'node:crypto'
+ import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+ import { createInterface } from 'node:readline'
+ import { argv } from 'node:process'
+@@ -182,6 +183,16 @@
+ const LINGER_MS = Number(arg('--linger-ms', '0'))
+ const MAX_DEPOSIT = Number(arg('--max-deposit', '100000'))
+ const ARM = argv.includes('--arm')
++// Serve mode (PAWS): one framing-"2" connection; each request's content arrives as one JSON line on stdin
++// ({"model", "max_tokens", "body", "e2ee": {"client_pub", "model_pub"}}), each settled request is printed as one
++// `RESULT {…}` line, and `CLOSED {…}` when the connection ends. Needs --offer-file (the offer the caller verified)
++// and --tls-pin (the SHA-256 of the provider's attested TLS key, SPKI DER, hex): no fallback to framing "1.1".
++const SERVE = argv.includes('--serve')
++const OFFER_FILE = arg('--offer-file')
++// zkAPI (ZKRoutstr-API/protocol/README.md section 4): the setup nonce the credential binds; one proof pays for the connection.
++const NONCE_C = arg('--nonce-c')
++if (NONCE_C !== undefined && !/^[0-9a-f]{64}$/.test(NONCE_C)) throw new Error('--nonce-c must be 64 lowercase hex')
++const TLS_PIN = arg('--tls-pin')?.toLowerCase()
+ const ABANDON = argv.includes('--abandon')
+ const REFUSE_FIRST = argv.includes('--refuse-first')
+ // Node mode, test hooks for a refused request on a connection that stays (§12.4):
+@@ -244,7 +255,8 @@
+ /** `--adv big-frame`: above the sidecar's client buffer (about 8.1 MiB), below the node's 16 MiB message limit. */
+ const BIG_FRAME_BYTES = 9 << 20
+ // The node credential: an sk- key or a Cashu token (--escrow-token is an alias).
+-const AUTH = (arg('--auth') ?? arg('--escrow-token') ?? '').trim()
++// CU_AUTH: the credential without a command-line argument (other users of this computer can read those).
++const AUTH = (arg('--auth') ?? arg('--escrow-token') ?? process.env.CU_AUTH ?? '').trim()
+ // Skipping the offer signature check is for tests against a throwaway node
+ // only, as in the SDK: it needs ROUTSTR_CONFIDENTIAL_INSECURE_TESTING=1.
+ if (NODE && argv.includes('--no-verify-offer') && process.env.ROUTSTR_CONFIDENTIAL_INSECURE_TESTING !== '1') {
+@@ -360,7 +372,8 @@
+   const url = `${NODE.replace(/\/$/, '')}/v1/confidential/offer?v=${PROTO}`
+   let raw: any
+   try {
+-    raw = await (await fetch(url)).json()
++    // --offer-file: the offer the caller fetched and verified, so both check the same one.
++    raw = OFFER_FILE ? JSON.parse(readFileSync(OFFER_FILE, 'utf8')) : await (await fetch(url)).json()
+   } catch (e) {
+     offerRefused(`could not fetch the offer: ${errText(e)}`, 1)
+   }
+@@ -443,6 +456,72 @@
+   return imageTerms
+ }
+ 
++/** Serve mode: the request read from stdin for the request being built. */
++interface ServeRequest {
++  model: string
++  max_tokens: number
++  /** The private JSON members before the suffix (messages, temperature, response_format). */
++  body: Record<string, unknown>
++  e2ee: { client_pub: string; model_pub: string }
++}
++let SERVE_REQ: ServeRequest | undefined
++
++const HEX64 = /^[0-9a-f]{64}$/
++
++function parseServeRequest(line: string): ServeRequest {
++  const r = JSON.parse(line)
++  const ok =
++    r && typeof r.model === 'string' && Number.isSafeInteger(r.max_tokens) && r.max_tokens > 0 &&
++    r.body && typeof r.body === 'object' && !Array.isArray(r.body) && Array.isArray(r.body.messages) &&
++    HEX64.test(r.e2ee?.client_pub ?? '') && HEX64.test(r.e2ee?.model_pub ?? '')
++  if (!ok) throw new Error('serve: malformed request line')
++  // The suffix's keys are the offer's: a private member of the same name would come first and be ignored, but no
++  // reason to send one.
++  for (const k of OFFER.suffix_keys ?? []) if (k in r.body) throw new Error(`serve: the body carries the suffix key ${k}`)
++  return r
++}
++
++/** The E2EE v2 header fields (NEAR AI), after the fixed block: the values are the caller's, never the node's. */
++const e2eeHeaders = (e: ServeRequest['e2ee']): [string, string][] => [
++  ['x-signing-algo', 'ed25519'],
++  ['x-encryption-version', '2'],
++  ['x-encrypt-all-fields', 'true'],
++  ['x-model-pub-key', e.model_pub],
++  ['x-client-pub-key', e.client_pub],
++  ['x-no-aliasing', 'true'],
++]
++
++function serveBody(r: ServeRequest): ReqBody {
++  const enc = new TextEncoder()
++  const sfx = renderChatSuffix(OFFER.chat, pinnedModel(OFFER, r.model), r.max_tokens)
++  const json = JSON.stringify(r.body)
++  // Everything but the closing brace: the suffix closes the object.
++  const p = json.slice(0, -1)
++  return { kind: 'chat', model: r.model, pinned: pinnedModel(OFFER, r.model), maxTokens: r.max_tokens, body: padBody(enc.encode(p), enc.encode(sfx), PAD_BUCKET), suffix: enc.encode(sfx), canonicalSuffix: sfx, headers: e2eeHeaders(r.e2ee) }
++}
++
++/** Serve mode: stdin, one request per line. */
++const serveLines: string[] = []
++let serveWaiter: (() => void) | undefined
++let serveEnded = false
++function startServeInput(): void {
++  const rl = createInterface({ input: process.stdin })
++  rl.on('line', (l) => {
++    if (!l.trim()) return
++    serveLines.push(l)
++    serveWaiter?.()
++  })
++  rl.on('close', () => {
++    serveEnded = true
++    serveWaiter?.()
++  })
++}
++async function nextServeLine(): Promise<string | undefined> {
++  while (!serveLines.length && !serveEnded) await new Promise<void>((r) => (serveWaiter = r))
++  serveWaiter = undefined
++  return serveLines.shift()
++}
++
+ /** Another model id of the same length (so that only the proof can tell the suffixes apart). */
+ const otherModel = (m: string) => m.slice(0, -1) + (m.endsWith('x') ? 'y' : 'x')
+ 
+@@ -459,6 +538,7 @@
+     const p = `{"prompt":${JSON.stringify(PROMPT)}${extra}`
+     return { kind: 'images', model, maxTokens: 0, body: padBody(enc.encode(p), enc.encode(sfx), PAD_BUCKET), suffix: enc.encode(sfx), canonicalSuffix, image: terms }
+   }
++  if (SERVE_REQ) return serveBody(SERVE_REQ)
+   const model = MODELS[g - 1] ?? MODEL
+   // The request names the public id; the suffix pins the provider's (upstream_models).
+   const canonicalSuffix = renderChatSuffix(OFFER.chat, pinnedModel(OFFER, model), MAX_TOKENS)
+@@ -533,6 +613,8 @@
+   recvRecords = 0
+   /** SHA-256 of the provider's certificate DERs, concatenated in order. */
+   certChainHash: Uint8Array | undefined
++  /** SHA-256 of the provider's leaf certificate's public key (SPKI DER), hex. */
++  leafSpki: string | undefined
+   ttft = 0
+   sid = ''
+   ready: any = null
+@@ -857,7 +939,7 @@
+ 
+   /** `setup` → `ready` (§12.3): no request terms; a node gets the credential and the offer's signature. */
+   async setup(armed: boolean): Promise<void> {
+-    const setup: any = { type: 'setup', v: PROTO, http: this.framing, nonce_c: hex(cryptoRandom(32)), armed }
++    const setup: any = { type: 'setup', v: PROTO, http: this.framing, nonce_c: NONCE_C ?? hex(cryptoRandom(32)), armed }
+     if (NODE_MODE) {
+       setup.auth = AUTH
+       if (OFFER_SIG) setup.offer_sig = OFFER_SIG
+@@ -1029,6 +1111,8 @@
+       onRecvCertificates: ({ certificates }: { certificates: { internal: { rawData: ArrayBuffer } }[] }) => {
+         // After the fork validated the chain: checked against the attestation.
+         this.certChainHash = sha256(concat(...certificates.map((c) => new Uint8Array(c.internal.rawData))))
++        const leaf = certificates[0]
++        if (leaf) this.leafSpki = hex(sha256(new Uint8Array(new X509Certificate(new Uint8Array(leaf.internal.rawData)).publicKey.export({ type: 'spki', format: 'der' }))))
+       },
+       onTlsEnd: () => {
+         this.tlsEnded = true
+@@ -1204,7 +1288,30 @@
+     depositMsat: DEPOSIT,
+     requestExtras,
+     checkReceipt: NODE_MODE ? checkReceipt(label) : undefined,
+-    requests: REQUESTS,
++    requests: SERVE ? H2_BLOCK?.max_requests ?? 1 : REQUESTS,
++    nextRequest: SERVE
++      ? async (n) => {
++          SERVE_REQ = undefined
++          // The node may close the idle connection meanwhile: that ends the wait too.
++          const line = await Promise.race([nextServeLine(), current!.errP])
++          if (line === undefined) return false
++          SERVE_REQ = parseServeRequest(line)
++          requestExtras.e2ee = { client_pub: SERVE_REQ.e2ee.client_pub, model_pub: SERVE_REQ.e2ee.model_pub }
++          console.log(`[client ${label}] serve: request ${n} read`)
++          return true
++        }
++      : undefined,
++    afterRequest: SERVE
++      ? (r) =>
++          console.log(
++            'RESULT ' +
++              JSON.stringify({
++                n: r.n, sid: current!.sid, status: r.status, model: r.model, usage: r.usage, receipt_sig_ok: r.receipt_sig_ok, cost_msats: r.cost_msats,
++                balance_msats: r.balance_msats, ttft_ms: r.ttft_ms, total_ms: r.total_ms, request_b64: r.request_b64, response_b64: r.response_b64,
++                receipt: JSON.parse(readFileSync(`${current!.runDir}/receipt-${r.n}.json`, 'utf8')),
++              }),
++          )
++      : undefined,
+     pauseMs: PAUSE_MS,
+     topup: TOPUP,
+     lingerMs: LINGER_MS,
+@@ -1286,6 +1393,8 @@
+   s.h2 = conn
+   if (ABANDON) return { s, results: [], tClaim, armed: arm }
+   await s.handshake(keyShare)
++  // Before any request byte: the provider's TLS key must be the attested one.
++  if (TLS_PIN && s.leafSpki !== TLS_PIN) throw new Error(`tls_pin_mismatch: the provider's TLS key ${shown(s.leafSpki?.slice(0, 16))}… is not the attested one`)
+   await s.proveHead()
+   const out = await runHttp2(s, conn, from)
+   return { s, ...out, tClaim, armed: arm }
+@@ -1496,9 +1605,29 @@
+   process.exit(complete && summary.receipt_sig_ok ? 0 : 3)
+ }
+ 
++/** Serve mode: one framing-"2" connection, requests from stdin until it closes. */
++async function serveMain() {
++  if (!NODE_MODE || !OFFER_FILE || !TLS_PIN || !HEX64.test(TLS_PIN)) usage('--serve needs --node, --offer-file and --tls-pin <64 hex>')
++  startServeInput()
++  await fetchOffer()
++  if (OFFER.e2ee !== true) throw new Error('offer_no_e2ee: the offer does not carry "e2ee": true')
++  if (!H2_BLOCK || !OFFER_HTTP.includes('2')) throw new Error('offer_no_http2: the offer does not list http 2')
++  let reason: string
++  try {
++    const out = await serveH2(1, false)
++    reason = current?.closedReason ?? (out.results.some((r) => r.status >= 400 || r.refusal) ? 'error_settled' : 'done')
++  } catch (e) {
++    reason = current?.closedReason ?? errText(e).slice(0, 300)
++  }
++  console.log('CLOSED ' + JSON.stringify({ reason, sid: current?.sid }))
++  current?.close()
++  await sleep(600) // the proof channel's orderly close
++  process.exit(0)
++}
++
+ // Run only as the entry point, so the checks above can be imported offline.
+ if (isEntryPoint()) {
+-  main().catch(async (e) => {
++  ;(SERVE ? serveMain() : main()).catch(async (e) => {
+     const pe = current?.peerError
+     if (e instanceof RequestRefused) console.error(`[client] REFUSED: ${errText(e)}`)
+     console.error(`[client] FAILED: ${errText(e)}`)
+--- a/crypto/client/src/h2.ts	2026-12-01 00:26:48
++++ b/crypto/client/src/h2.ts	2026-12-01 00:26:48
+@@ -92,13 +92,17 @@
+   return { template, offsets: Array.from({ length: keyLen }, (_, i) => base + i) }
+ }
+ 
+-/** The header block of every request (A.5); `authorization` is the index 62 (0xbe). */
+-export function requestBlock(host: string, path: string): Uint8Array {
++/**
++ * The header block of every request (A.5); `authorization` is the index 62 (0xbe). `extra` (an offer with
++ * `"e2ee": true`): literal header fields never indexed, new names, no Huffman (0x10), after the fixed block.
++ */
++export function requestBlock(host: string, path: string, extra: readonly [string, string][] = []): Uint8Array {
+   return cat(
+     Uint8Array.from([0x83, 0x87, 0x01]), hstr(ascii(host)),
+     Uint8Array.from([0x04]), hstr(ascii(path)),
+     Uint8Array.from([0x0f, 0x10]), hstr(ascii('application/json')),
+     Uint8Array.from([0xbe]),
++    ...extra.map(([name, value]) => cat(Uint8Array.from([0x10]), hstr(ascii(name)), hstr(ascii(value)))),
+   )
+ }
+ 

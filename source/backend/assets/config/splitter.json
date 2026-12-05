@@ -1,0 +1,24 @@
+{
+  "_comment": "Rule-based task splitter (backend/src/pipeline/intent/splitter.ts). Separators and conditional markers match the raw prompt (case-insensitive, whole words); verbs match the NORMALISED text of a piece (lowercase, slang expanded).",
+  "separators": {
+    "sequential": ["and then", "after that", "afterwards", "then"],
+    "independent": ["and also", "also", "and", ";", ", "]
+  },
+  "conditional": {
+    "always": ["if", "unless"],
+    "with_then": ["when", "whenever", "once", "as soon as"],
+    "not_after": ["what", "even"]
+  },
+  "verbs": [
+    "send", "transfer", "pay", "swap", "convert", "exchange", "trade", "buy", "sell", "bridge", "stake", "unstake",
+    "check", "show", "view", "see", "list", "display", "get", "give", "tell", "fetch", "find", "track", "look",
+    "what", "how", "why", "when", "where", "which", "who", "is", "are", "was", "were", "did", "does", "do", "can", "could",
+    "will", "would", "should",
+    "cancel", "pause", "resume", "stop", "start", "update", "change", "modify", "edit", "set", "create", "schedule", "remind",
+    "approve", "revoke", "allow", "block", "whitelist", "blacklist", "add", "remove", "delete", "rename",
+    "export", "reveal", "import", "backup", "restore", "help", "explain", "move", "withdraw", "deposit", "claim", "mint",
+    "burn", "lend", "borrow", "repay", "increase", "decrease", "limit", "turn", "enable", "disable", "ignore", "make", "try",
+    "hi", "hello", "hey", "yes", "no", "confirm", "deny", "undo", "retry", "repeat", "rephrase",
+    "bhej", "bhejo", "dikhao", "dikha", "batao", "bata", "karo", "kar", "chahiye"
+  ]
+}

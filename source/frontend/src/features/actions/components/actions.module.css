@@ -1,0 +1,1724 @@
+/* Buy / Swap / Send / Receive screens (Figma frames that replace the wallet column). Sizes in u, see tokens.css. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  overflow: hidden;
+}
+
+/* ---- Header ---- */
+.header {
+  display: grid;
+  grid-template-columns: calc(40 * var(--u)) minmax(0, 1fr) calc(40 * var(--u));
+  align-items: center;
+  flex: none;
+}
+
+.header[data-align="start"] {
+  grid-template-columns: calc(40 * var(--u)) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.back {
+  display: grid;
+  place-items: center;
+  width: calc(40 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.back:hover {
+  background: var(--color-tile);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  text-align: center;
+}
+
+.header[data-align="start"] .title {
+  text-align: left;
+  font-size: max(16px, calc(30 * var(--u)));
+}
+
+/* Scrolling middle; the main button stays at the bottom of the panel. */
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+/* ---- Buttons ---- */
+.primary {
+  flex: none;
+  width: 100%;
+  height: calc(56 * var(--u));
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  transition: background var(--transition-fast), opacity var(--transition-fast);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.primary:disabled {
+  opacity: 0.45;
+}
+
+.secondary {
+  height: calc(44 * var(--u));
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.iconButton {
+  display: grid;
+  place-items: center;
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  min-width: 24px;
+  min-height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.iconButton:hover {
+  background: var(--color-tile);
+}
+
+.textLink {
+  align-self: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-orange);
+  font-size: var(--text-md);
+}
+
+.pinForm .textLink {
+  align-self: flex-start;
+}
+
+.textLink:hover {
+  text-decoration: underline;
+}
+
+.max {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-orange);
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.max:hover {
+  text-decoration: underline;
+}
+
+/* ---- Search + token list ---- */
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  height: calc(52 * var(--u));
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}
+
+.search:focus-within {
+  border-color: var(--color-primary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+}
+
+.sectionLabel {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tokenRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+}
+
+.tokenRow:hover {
+  background: var(--color-tile);
+}
+
+.tokenText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tokenName {
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.tokenSymbol {
+  margin-left: var(--space-2);
+}
+
+.tokenNetwork {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.tokenBalance {
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.empty {
+  margin: var(--space-6) 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+/* ---- Token hero (Send / Buy) ---- */
+.tokenHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.heroSymbol {
+  margin-top: var(--space-1);
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.heroNetwork {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* ---- Fields ---- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.fieldLabel {
+  font-size: var(--text-md);
+}
+
+.inputWrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: calc(56 * var(--u));
+  min-height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+}
+
+.inputWrap:focus-within {
+  border-color: var(--color-primary);
+}
+
+.inputWrap input,
+.inputWrap select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+}
+
+.inputWrap select option {
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.textArea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.textArea:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.textArea::placeholder,
+.inputWrap input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.inputWrap input[aria-invalid="true"] {
+  color: var(--color-negative);
+}
+
+.suffix {
+  color: var(--color-text-muted);
+}
+
+.recipientName {
+  font-weight: 600;
+}
+
+.recipientsWrap {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: calc(56 * var(--u));
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  cursor: text;
+}
+
+.recipientsWrap input {
+  min-width: calc(140 * var(--u));
+}
+
+.recipientChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: calc(4 * var(--u)) var(--space-2) calc(4 * var(--u)) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-tile);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.recipientChipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipRemove {
+  display: inline-grid;
+  place-items: center;
+  width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+
+.chipRemove:hover {
+  background: var(--color-tile-hover);
+  color: var(--color-text);
+}
+
+.grow {
+  flex: 1;
+}
+
+.mono {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.hint {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.muted {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.small {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-negative);
+}
+
+.suggestions {
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  list-style: none;
+}
+
+.suggestion {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+.suggestion:hover {
+  background: var(--color-tile);
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: calc(26 * var(--u));
+  height: calc(26 * var(--u));
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 50%;
+  background: var(--color-tile);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-tile);
+  font-size: var(--text-md);
+}
+
+.chip:hover {
+  background: var(--color-tile-hover);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+/* ---- Details table ---- */
+.details {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.detailRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  font-size: var(--text-md);
+}
+
+.detailRow + .detailRow {
+  border-top: 1px solid var(--color-border);
+}
+
+.detailRow dt {
+  flex-shrink: 0;
+}
+
+.detailRow dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.positive {
+  color: var(--color-accent-teal);
+}
+
+/* ---- Swap ---- */
+.swapStack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.swapBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-tile);
+}
+
+.boxLabel {
+  font-size: var(--text-md);
+}
+
+.boxRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.amountInput {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: max(20px, calc(40 * var(--u)));
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The field border turns purple on focus instead (see :focus-within). */
+.amountInput:focus-visible,
+.search input:focus-visible,
+.inputWrap input:focus-visible {
+  outline: none;
+}
+
+.amountInput[aria-invalid="true"] {
+  color: var(--color-negative);
+}
+
+.amountInput::placeholder,
+.placeholder {
+  color: var(--color-text);
+  opacity: 0.85;
+}
+
+.tokenSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-width: calc(140 * var(--u));
+  height: calc(52 * var(--u));
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.tokenSelect:hover {
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.boxMeta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.flip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: calc(3 * var(--u)) solid var(--color-tile);
+  border-radius: 50%;
+  background: var(--color-surface-raised);
+  transform: translate(-50%, -50%);
+  transition: transform var(--transition-fast);
+}
+
+.flip:hover {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+
+.rate {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.pair {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-tile);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+}
+
+/* ---- Gas fee ---- */
+.gasList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.gasOption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-tile);
+  color: var(--color-text);
+  text-align: left;
+}
+
+.gasOption[aria-checked="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.gasText,
+.gasCost {
+  display: flex;
+  flex-direction: column;
+}
+
+.gasCost {
+  align-items: flex-end;
+}
+
+.gasName {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.gasEta {
+  font-size: var(--text-sm);
+}
+
+.gasUsd {
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.gasEth {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.radio {
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  min-width: 14px;
+  min-height: 14px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.gasOption[aria-checked="true"] .radio {
+  background: radial-gradient(circle, currentColor 0 40%, transparent 45%);
+}
+
+.totalRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-md);
+}
+
+/* ---- PIN approval ---- */
+.pinLines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+}
+
+.pinLines p {
+  margin: 0;
+}
+
+.pinForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pinRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.pinBoxes {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  cursor: text;
+}
+
+/* One real input over the four boxes: typing, paste and Backspace all just work. */
+.pinInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: text;
+}
+
+.pinBox {
+  display: grid;
+  place-items: center;
+  width: calc(58 * var(--u));
+  height: calc(58 * var(--u));
+  min-width: 36px;
+  min-height: 36px;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-tile);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+}
+
+.pinBoxes:focus-within .pinBox[data-active="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-surface-raised);
+}
+
+.demoNote {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* ---- Success ---- */
+.success {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.successBody {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+  margin-top: var(--space-10);
+  text-align: center;
+}
+
+.check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: calc(60 * var(--u));
+  height: calc(60 * var(--u));
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 50%;
+  background: var(--color-accent-teal);
+  color: #fff;
+}
+
+.successTitle {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+}
+
+.successActions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sentAmount {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xl);
+}
+
+.sentTo {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+/* ---- Receive ---- */
+.notice {
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-tile);
+  font-size: var(--text-sm);
+}
+
+/* Receive: the plain ethereum: link with its QR code inside a collapsible dropdown. */
+.receiveDropdown {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: var(--color-beige);
+}
+
+.receiveToggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.receiveToggle:hover {
+  background: var(--color-tile);
+}
+
+.receiveToggle > svg {
+  transition: transform var(--transition-fast);
+}
+
+.receiveToggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+
+.receiveToggleLabel {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.receiveLink {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
+  flex: none;
+}
+
+.receiveLink > svg {
+  border-radius: var(--radius-sm);
+}
+
+.receiveLinkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-beige);
+}
+
+.receiveLinkRow > .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.networkRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+
+.networkName {
+  font-size: var(--text-md);
+}
+
+.fullAddress {
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-tile);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  word-break: break-all;
+}
+
+.modalRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Approval summary (real Send / Swap): the amount large, a caption, then labelled rows. */
+.approvalCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-tile);
+  text-align: center;
+}
+
+.approvalAmount {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.approvalCaption {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.approvalCard .details {
+  text-align: left;
+}
+
+.approvalNote {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  text-align: left;
+}
+
+/* Result icon: spinner while a transaction is waiting, red cross when it failed. */
+.check[data-status="pending"] {
+  background: var(--color-primary);
+}
+
+.check[data-status="error"] {
+  background: var(--color-negative);
+}
+
+.spinner {
+  width: 46%;
+  height: 46%;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: tx-spin 0.9s linear infinite;
+}
+
+@keyframes tx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* "View on Etherscan" under a confirmed transaction. */
+.explorerLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  align-self: center;
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.explorerLink:hover {
+  background: var(--color-tile);
+}
+
+/* ---- Phone (Figma "Phone / Send|Swap|Receive|Pick a token|PIN sheet"): 370 px column, 56 px nav bar, 52 px fields,
+   17 px text. Dialogs from these flows are centred. ---- */
+:global(:root[data-phone]) .panel,
+:global(:root[data-phone]) :global(dialog):has(.pinForm, .pair, .fullAddress, .secondary) {
+  /* Icons and logos are sized inline in u (lib/scale.ts): 1 u = 1 Figma px on the phone. */
+  --u: 1px;
+  /* The type scale resolves on :root (tiny on a phone); redeclared here so nothing reads under 14 px. */
+  --text-xs: 14px;
+  --text-sm: 15px;
+  --text-md: 16px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 22px;
+}
+
+:global(:root[data-phone]) .panel {
+  flex: 1;
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  color: var(--paws-text);
+  font-family: var(--paws-font);
+}
+
+:global(:root[data-phone]) .header {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px;
+  min-height: 56px;
+}
+
+:global(:root[data-phone]) .back {
+  width: 44px;
+  height: 44px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .back:hover,
+:global(:root[data-phone]) .tokenRow:hover,
+:global(:root[data-phone]) .suggestion:hover,
+:global(:root[data-phone]) .iconButton:hover {
+  background: transparent;
+}
+
+:global(:root[data-phone]) .title {
+  font: 600 20px/25px var(--paws-font);
+}
+
+:global(:root[data-phone]) .body {
+  gap: 16px;
+  overflow: visible;
+}
+
+:global(:root[data-phone]) .primary {
+  height: 52px;
+  border-radius: 12px;
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .iconButton {
+  width: 44px;
+  height: 44px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .textLink,
+:global(:root[data-phone]) .max {
+  min-height: 44px;
+  color: var(--paws-danger);
+  font-size: 16px;
+}
+
+:global(:root[data-phone]) .search,
+:global(:root[data-phone]) .inputWrap {
+  height: 52px;
+  min-height: 52px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-muted);
+  font-size: 17px;
+}
+
+:global(:root[data-phone]) .search input,
+:global(:root[data-phone]) .inputWrap input {
+  color: var(--paws-text);
+  font-size: 17px;
+}
+
+:global(:root[data-phone]) .search input::placeholder,
+:global(:root[data-phone]) .inputWrap input::placeholder {
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .search:focus-within,
+:global(:root[data-phone]) .inputWrap:focus-within {
+  border-color: var(--paws-primary);
+}
+
+:global(:root[data-phone]) .inputWrap input[inputmode="decimal"] {
+  font-family: var(--paws-mono);
+}
+
+:global(:root[data-phone]) .suffix {
+  padding-right: 10px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .sectionLabel {
+  font-size: 16px;
+  line-height: 19px;
+  color: var(--paws-muted);
+}
+
+/* Token picker: the list is one card of 64 px rows. */
+:global(:root[data-phone]) .body > .list:has(.tokenRow) {
+  border: 1px solid var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .list > li {
+  border-bottom: 0;
+}
+
+:global(:root[data-phone]) .tokenRow {
+  gap: 12px;
+  min-height: 64px;
+  padding: 6px 12px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .tokenName {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 22px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:global(:root[data-phone]) .tokenNetwork {
+  font-size: 16px;
+  line-height: 20px;
+  color: var(--paws-muted);
+}
+
+:global(:root[data-phone]) .tokenBalance {
+  font-family: var(--paws-mono);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+:global(:root[data-phone]) .empty {
+  font-size: 16px;
+  color: var(--paws-muted);
+}
+
+/* Send */
+:global(:root[data-phone]) .heroSymbol {
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .heroNetwork {
+  font-size: 16px;
+  line-height: 19px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .field {
+  gap: 6px;
+}
+
+:global(:root[data-phone]) .field + .field {
+  margin-top: 8px;
+}
+
+:global(:root[data-phone]) .fieldLabel {
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .recipientsWrap {
+  height: auto;
+  padding: 4px 4px 4px 12px;
+}
+
+:global(:root[data-phone]) .recipientsWrap input {
+  min-width: 96px;
+}
+
+:global(:root[data-phone]) .recipientChip {
+  border-color: var(--paws-border);
+  background: var(--paws-bg);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+:global(:root[data-phone]) .chipRemove {
+  width: 24px;
+  height: 24px;
+}
+
+:global(:root[data-phone]) .hint {
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+}
+
+:global(:root[data-phone]) .muted {
+  font-size: 17px;
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .field .muted {
+  font-family: var(--paws-mono);
+}
+
+:global(:root[data-phone]) .field .small {
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .small,
+:global(:root[data-phone]) .error,
+:global(:root[data-phone]) .demoNote,
+:global(:root[data-phone]) .approvalNote {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+:global(:root[data-phone]) .error {
+  color: var(--paws-danger);
+}
+
+/* Contact matches: avatar, then the handle over the address. */
+:global(:root[data-phone]) .suggestions {
+  padding: 0;
+  border-color: var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .suggestion {
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 2px 12px;
+  min-height: 64px;
+  padding: 8px 12px;
+  color: var(--paws-text);
+  font-size: 17px;
+}
+
+:global(:root[data-phone]) .suggestion > :first-child {
+  grid-row: span 2;
+}
+
+:global(:root[data-phone]) .avatar {
+  width: 40px;
+  height: 40px;
+  background: var(--paws-bg);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .mono {
+  font-family: var(--paws-mono);
+  font-size: 16px;
+}
+
+/* Swap */
+:global(:root[data-phone]) .swapStack {
+  gap: 20px;
+}
+
+:global(:root[data-phone]) .swapBox {
+  gap: 8px;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--paws-border);
+  border-radius: 14px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .boxLabel {
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .amountInput {
+  color: var(--paws-text);
+  font: 400 32px/40px var(--paws-mono);
+  letter-spacing: 0;
+}
+
+:global(:root[data-phone]) .tokenSelect {
+  min-width: 112px;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--paws-bg);
+  color: var(--paws-text);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .boxMeta {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+:global(:root[data-phone]) .swapBox:first-child {
+  min-height: 152px;
+}
+
+:global(:root[data-phone]) .swapBox:last-child {
+  min-height: 128px;
+}
+
+/* Centred on the 20 px gap under the 152 px "You pay" card. */
+:global(:root[data-phone]) .flip {
+  top: 162px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--paws-border);
+  background: var(--paws-bg);
+}
+
+:global(:root[data-phone]) .rate {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+:global(:root[data-phone]) .details {
+  padding: 4px 12px;
+  border-color: var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+/* The quote under the swap form sits on the page colour (the confirm sheet and receipt keep the card fill). */
+:global(:root[data-phone]) .rate + .details {
+  background: var(--paws-bg);
+}
+
+:global(:root[data-phone]) .detailRow {
+  min-height: 44px;
+  align-items: flex-start;
+  padding: 11px 0;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .detailRow + .detailRow {
+  border-top: 0;
+}
+
+:global(:root[data-phone]) .detailRow dt {
+  flex: 1 1 0;
+}
+
+:global(:root[data-phone]) .detailRow dd {
+  flex: 0 1 auto;
+  max-width: 60%;
+  font-family: var(--paws-mono);
+}
+
+:global(:root[data-phone]) .positive {
+  color: var(--paws-success);
+}
+
+:global(:root[data-phone]) .pair {
+  flex-wrap: wrap;
+  padding: 16px 0;
+  background: transparent;
+  font: 600 20px/25px var(--paws-mono);
+}
+
+/* Gas fee (demo wallets only; real swaps have no gas step). */
+:global(:root[data-phone]) .gasOption {
+  gap: 12px;
+  padding: 12px 16px;
+  border-color: var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+}
+
+:global(:root[data-phone]) .gasOption[aria-checked="true"] {
+  border-color: var(--paws-primary);
+  background: var(--paws-primary);
+  color: var(--paws-primary-text);
+}
+
+:global(:root[data-phone]) .gasName {
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .gasEta,
+:global(:root[data-phone]) .gasEth {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+:global(:root[data-phone]) .gasUsd {
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .gasEth,
+:global(:root[data-phone]) .gasUsd {
+  font-family: var(--paws-mono);
+}
+
+:global(:root[data-phone]) .totalRow {
+  font-size: 17px;
+}
+
+/* Result: the title takes the nav bar's place, Done stays at the bottom. */
+:global(:root[data-phone]) .success {
+  gap: 16px;
+}
+
+:global(:root[data-phone]) .successBody {
+  gap: 12px;
+  margin-top: 0;
+}
+
+:global(:root[data-phone]) .successTitle {
+  order: -1;
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  font: 600 20px/25px var(--paws-font);
+}
+
+:global(:root[data-phone]) .check {
+  width: 64px;
+  height: 64px;
+  margin: 40px 0 64px;
+  background: var(--paws-success);
+}
+
+:global(:root[data-phone]) .successBody .details {
+  text-align: left;
+}
+
+:global(:root[data-phone]) .successActions {
+  flex-direction: column-reverse;
+  gap: 12px;
+  margin-top: auto;
+}
+
+:global(:root[data-phone]) .sentAmount {
+  font: 400 32px/40px var(--paws-mono);
+}
+
+:global(:root[data-phone]) .sentTo {
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .explorerLink {
+  border-color: var(--paws-primary);
+  color: var(--paws-primary);
+  font-size: 16px;
+}
+
+/* Receive: plain notice text; each row is the logo, the name over the address + copy, QR on the right. */
+:global(:root[data-phone]) .notice {
+  padding: 0;
+  background: transparent;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .networkRow {
+  grid-template-columns: 32px minmax(0, 1fr) 44px;
+  grid-template-areas: "logo name copy" "logo addr copy";
+  gap: 2px 8px;
+  min-height: 64px;
+  padding: 6px 0;
+}
+
+:global(:root[data-phone]) .networkRow > :nth-child(1) {
+  grid-area: logo;
+  width: 32px !important; /* the logo's size is an inline style */
+  height: 32px !important;
+}
+
+:global(:root[data-phone]) .networkRow > :nth-child(3) {
+  grid-area: addr;
+  font-size: 17px;
+}
+
+:global(:root[data-phone]) .networkRow > :nth-child(4) {
+  grid-area: copy;
+  width: 44px;
+  height: 44px;
+  justify-self: end;
+}
+
+:global(:root[data-phone]) .networkName {
+  grid-area: name;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .fullAddress {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  font: 400 16px/20px var(--paws-mono);
+}
+
+/* ---- Phone dialogs (PIN, confirm swap, receive): the shared Modal centres them and scrolls only its body. ---- */
+:global(:root[data-phone]) :global(dialog):has(.pinForm) h2 svg {
+  color: var(--paws-primary);
+}
+
+/* PIN, status lines and the two buttons stay at the bottom, over the scrolling review. */
+:global(:root[data-phone]) :global(dialog) .pinForm {
+  position: sticky;
+  bottom: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--paws-border);
+  background: var(--paws-surface);
+  /* One column, except: "Forgot PIN?" next to the timer, and Cancel next to the main button (last). */
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > * {
+  flex: 1 1 100%;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > .textLink {
+  flex: 0 0 auto;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > .textLink + .small {
+  flex: 1 1 auto;
+  text-align: right;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > .secondary,
+:global(:root[data-phone]) :global(dialog) .pinForm > .primary {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 0;
+  font-size: 16px;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > .secondary {
+  order: 1;
+}
+
+:global(:root[data-phone]) :global(dialog) .pinForm > .primary {
+  order: 2;
+}
+
+:global(:root[data-phone]) .pinLines {
+  gap: 12px;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+:global(:root[data-phone]) .pinRow {
+  justify-content: center;
+  gap: 4px;
+}
+
+:global(:root[data-phone]) .pinBoxes {
+  gap: 8px;
+}
+
+:global(:root[data-phone]) .pinBox {
+  width: 52px;
+  height: 52px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  font: 600 24px/1 var(--paws-font);
+}
+
+:global(:root[data-phone]) .pinBoxes:focus-within .pinBox[data-active="true"] {
+  border-color: var(--paws-primary);
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .pinForm:has(.error[role="alert"]) .pinBox {
+  border-color: var(--paws-danger);
+}
+
+:global(:root[data-phone]) :global(dialog) .secondary {
+  height: 52px;
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  color: var(--paws-text);
+  font: 600 17px/22px var(--paws-font);
+}
+
+:global(:root[data-phone]) .approvalCard {
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+}
+
+:global(:root[data-phone]) .approvalCard .details {
+  border: 0;
+  background: transparent;
+}
+
+/* Swap form: the rate line opens the quote details. */
+:global(:root[data-phone]) .quoteFold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+:global(:root[data-phone]) .quoteFold > summary::-webkit-details-marker {
+  display: none;
+}
+
+:global(:root[data-phone]) .quoteFold[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+/* Pay a request: the pasted link is a text box, not the big amount figure. */
+:global(:root[data-phone]) textarea.amountInput {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--paws-border);
+  border-radius: 12px;
+  background: var(--paws-surface-strong);
+  font: 400 16px/22px var(--paws-mono);
+  resize: none;
+}
+
+:global(:root[data-phone]) .explorerLink {
+  min-height: 44px;
+}
+
+/* The PIN and, for payments, the full-width bucket picker below it inside the Approve modal. */
+.pinGrid {
+  display: grid;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.pinGrid[data-buckets="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pinLeft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.pinRight {
+  width: 100%;
+  min-width: 0;
+}
+
+/* The success burst: an expanding ring and eight sparks around the tick. */
+.ring,
+.spark {
+  position: absolute;
+  pointer-events: none;
+}
+
+.ring {
+  inset: 0;
+  border: 2px solid var(--color-accent-teal);
+  border-radius: 50%;
+}
+
+.spark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent-teal);
+}

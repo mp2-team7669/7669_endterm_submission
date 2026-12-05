@@ -1,0 +1,124 @@
+{
+  "chainId": 11155111,
+  "block": "0xbb1d27",
+  "tokens": [
+    {
+      "name": "WETH",
+      "address": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "codeHash": "0xc864e10689f2da18833652a3b075d43106e87f0f90d95ee64f6f0b33bc026083",
+      "proxy": null,
+      "maxRaw": "3333333333333333333"
+    },
+    {
+      "name": "USDC",
+      "address": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "codeHash": "0xcd3f29e2ea9c61dadd48bfeaf8b2884b6de9dfee7bf45329452c4c33d0868ceb",
+      "proxy": {
+        "slot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+        "implementation": "0xDa317C1d3E835dD5F1BE459006471aCAA1289068",
+        "codeHash": "0xf4898b096a273d86cda13cce6503404da4005565fae6026a94919b231229d85b"
+      },
+      "maxRaw": "10000000000"
+    },
+    {
+      "name": "DAI",
+      "address": "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357",
+      "codeHash": "0xada27a4287f9171a4d23a4d5977c9a583d718906f6aa2d6d7f24739c397306f2",
+      "proxy": null,
+      "maxRaw": "10000000000000000000000"
+    },
+    {
+      "name": "USDT",
+      "address": "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0",
+      "codeHash": "0xada27a4287f9171a4d23a4d5977c9a583d718906f6aa2d6d7f24739c397306f2",
+      "proxy": null,
+      "maxRaw": "10000000000"
+    },
+    {
+      "name": "LINK",
+      "address": "0x779877A7B0D9E8603169DdbD7836e478b4624789",
+      "codeHash": "0xcafbd9135200b24454a9ffcac5a8db40947a17f8a8a542062d0f1fb48bd8b269",
+      "proxy": null,
+      "maxRaw": "666666666666666666666"
+    },
+    {
+      "name": "UNI",
+      "address": "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
+      "codeHash": "0xdeba17f16fdba566b45d8019575e068625403cc6986fa17ceadd6edf08aa0868",
+      "proxy": null,
+      "maxRaw": "1250000000000000000000"
+    },
+    {
+      "name": "AAVE",
+      "address": "0x88541670E55cC00bEEFD87eB59EDd1b7C511AC9a",
+      "codeHash": "0xada27a4287f9171a4d23a4d5977c9a583d718906f6aa2d6d7f24739c397306f2",
+      "proxy": null,
+      "maxRaw": "66666666666666666666"
+    },
+    {
+      "name": "WBTC",
+      "address": "0x29f2D40B0605204364af54EC677bD022dA425d03",
+      "codeHash": "0xada27a4287f9171a4d23a4d5977c9a583d718906f6aa2d6d7f24739c397306f2",
+      "proxy": null,
+      "maxRaw": "15384615"
+    },
+    {
+      "name": "EURC",
+      "address": "0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4",
+      "codeHash": "0xc1295f71f0bd929d23a7cecad00759f4a7701483ac08e55bfb6117bebf01dc4c",
+      "proxy": {
+        "slot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+        "implementation": "0x76a1b9E4712E45C4c3D0ac6e2c3028ee0ce4d3b0",
+        "codeHash": "0xe20f5a42bcde0a182a277bfe694acd95826306995618c35e209128021c979470"
+      },
+      "maxRaw": "9259259259"
+    },
+    {
+      "name": "PYUSD",
+      "address": "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9",
+      "codeHash": "0x4c6d1b304c6722ba6304b74dbe2d96c3fd8458e0d8b52498f15d92a208b494b9",
+      "proxy": {
+        "slot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+        "implementation": "0xc804F2e8Ae84F6CFa01d9D33ef107323bf0F9A59",
+        "codeHash": "0x034a89bd6ac0cf59858e68938183993bac8d1f6625831f0e18ac3eeb0a0b687c"
+      },
+      "maxRaw": "10000000000"
+    },
+    {
+      "name": "GHO",
+      "address": "0xc4bF5CbDaBE595361438F8c6a187bDc330539c60",
+      "codeHash": "0x77a059f4f3b3680d245bc55f9f76d6f48f989c57383eb90f3eae6548ec300757",
+      "proxy": null,
+      "maxRaw": "10000000000000000000000"
+    },
+    {
+      "name": "USDE",
+      "address": "0xf805ce4F96e0EdD6f0b6cd4be22B34b92373d696",
+      "codeHash": "0x57ceda6c9be91ead9fea1a7eb6942915bfaedc1cbece1b54c369292a80df63f2",
+      "proxy": null,
+      "maxRaw": "10000000000000000000000"
+    }
+  ],
+  "contracts": [
+    {
+      "name": "Uniswap V3",
+      "address": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+      "codeHash": "0xe7f98ee73dfe6d5c96cbf8936920f496b1b82f24326d6a415b4144a2252271de"
+    },
+    {
+      "name": "Uniswap V2",
+      "address": "0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3",
+      "codeHash": "0xc60e0f393de6483b46dc810c7067a30acf94048c6523e60392fdf94a7301fc92"
+    },
+    {
+      "name": "SushiSwap V2",
+      "address": "0xeaBcE3E74EF41FB40024a21Cc2ee2F5dDc615791",
+      "codeHash": "0x8dfd9eed36659526323e205651e490964d63ce68f225ccf36407478457053881"
+    },
+    {
+      "name": "account delegator",
+      "address": "0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B",
+      "codeHash": "0x9270f73d98e7ed6978677bf0550038289efd510e67e700d024502d62510fc1e4"
+    }
+  ]
+}

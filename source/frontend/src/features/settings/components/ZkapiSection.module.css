@@ -1,0 +1,148 @@
+/* AI agents and payments → "Credits left": a box on the menu background. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-menu-box);
+  color: var(--color-text);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.labels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 calc(220 * var(--u));
+  min-width: 0;
+  max-width: calc(260 * var(--u));
+}
+
+.label {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.big {
+  margin: 0;
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: max(22px, calc(40 * var(--u)));
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.help {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* A light rounded rectangle that turns blue on hover, its text switching to the on-blue colour. */
+.button {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.danger {
+  border-color: var(--color-negative);
+  color: var(--color-negative);
+}
+
+.danger:hover:not(:disabled) {
+  border-color: var(--color-negative);
+  background: var(--color-negative);
+  color: var(--color-on-primary);
+}
+
+.helpButton {
+  display: grid;
+  place-items: center;
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-round);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.helpButton:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.popover {
+  width: min(calc(360 * var(--u)), 80vw);
+  min-width: 240px;
+}
+
+.popoverTitle {
+  margin: 0 0 var(--space-2);
+  color: var(--color-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.popoverText {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.popoverList {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-5);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.notice {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--color-negative);
+  font-size: var(--text-sm);
+}

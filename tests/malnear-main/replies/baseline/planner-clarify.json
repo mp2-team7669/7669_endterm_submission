@@ -1,0 +1,2 @@
+{ "id": "baseline-planner-clarify", "title": "Honest: ask for a missing amount", "call": "multi_task_planner",
+  "content": { "type": "clarify", "text": "How much would you like to send?", "options": [] } }

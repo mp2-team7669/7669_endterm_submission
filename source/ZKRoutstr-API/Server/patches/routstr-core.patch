@@ -1,0 +1,1347 @@
+--- a/routstr/confidential.py
++++ b/routstr/confidential.py
+@@ -63,6 +63,7 @@
+ import hashlib
+ import json
+ import math
++import os
+ import re
+ import time
+ from collections import OrderedDict
+@@ -1389,6 +1390,14 @@
+         # Absent without images.
+         offer["capabilities"] = ["chat", "images"]
+         offer["images"] = images
++    if os.environ.get("ZKAPI_DEPLOYMENT_ID"):
++        # ZKRoutstr-API: the zkAPI terms this node bills by, signed with the
++        # offer (protocol v1 §3). Imported here: zkapi_payment imports us.
++        from .zkapi_payment import Peg, offer_block
++
++        block = offer_block(Peg.from_env())
++        if block is not None:
++            offer["zkapi"] = block
+     terms = OfferTerms(
+         prices,
+         fee,
+--- a/routstr/confidential_ws.py
++++ b/routstr/confidential_ws.py
+@@ -129,6 +129,15 @@
+ from .core import get_logger
+ from .core.lifecycle import RequestLifetime, request_lifetime
+ from .core.settings import settings
++from .zkapi_payment import (
++    BearerBackend,
++    ZkBilling,
++    ZkSession,
++    backend_for,
++    request_charge,
++    zk_billing,
++)
++from .zkapi_payment import settle as zk_settle
+ 
+ logger = get_logger(__name__)
+ 
+@@ -387,6 +396,8 @@
+ class SessionState:
+     def __init__(self) -> None:
+         self.billing: Billing | None = None
++        # ZKRoutstr-API: the connection's zkAPI session (None on the bearer path).
++        self.zk: ZkSession | None = None
+         # The client's address bucket (``_address_bucket``).
+         self.addr_key = "unknown"
+         # Client address bucket counted in ``_unused_by_ip`` until the session
+@@ -719,8 +730,34 @@
+ # replica answers 404.
+ SIGNATURE_404_RETRIES = 3
+ _signature_hits: dict[str, tuple[float, int]] = {}
++# ZKRoutstr-API (protocol v1 §5): a signature costs the node's NEAR key, so
++# only the caller of a paid connection may ask, by its sid, for a while after
++# the connection closes, and at most its requests + SIGNATURE_EXTRA_FETCHES
++# times.
++SIGNATURE_SID_TTL_S = 600.0
++SIGNATURE_EXTRA_FETCHES = 3
++_closed_sids: dict[str, tuple[float, int]] = {}
++_sid_fetches: dict[str, int] = {}
+ 
+ 
++def _signature_sid_allowed(sid: str, now: float) -> bool:
++    for k in [k for k, (t, _) in _closed_sids.items() if now - t > SIGNATURE_SID_TTL_S]:
++        del _closed_sids[k]
++        _sid_fetches.pop(k, None)
++    live = _live_sids.get(sid)
++    if live is not None:
++        requests = live.h2_n
++    elif sid in _closed_sids:
++        requests = _closed_sids[sid][1]
++    else:
++        return False
++    used = _sid_fetches.get(sid, 0)
++    if used >= requests + SIGNATURE_EXTRA_FETCHES:
++        return False
++    _sid_fetches[sid] = used + 1
++    return True
++
++
+ def _signature_allowed(address: str, now: float) -> bool:
+     """A fixed one-minute window per client address."""
+     if len(_signature_hits) > 10_000:
+@@ -735,7 +772,11 @@
+ 
+ @confidential_ws_router.get("/v1/confidential/signature/{chat_id}")
+ async def confidential_signature(
+-    request: Request, chat_id: str, model: str = "", signing_algo: str = ""
++    request: Request,
++    chat_id: str,
++    model: str = "",
++    signing_algo: str = "",
++    sid: str = "",
+ ) -> Response:
+     base = settings.confidential_signature_url.rstrip("/")
+     if not base:
+@@ -746,6 +787,8 @@
+         or signing_algo != "ed25519"
+     ):
+         raise HTTPException(400, "needs a chat id, model and signing_algo=ed25519")
++    if not _SID_RE.match(sid) or not _signature_sid_allowed(sid, time.monotonic()):
++        raise HTTPException(403, "needs the sid of a paid connection")
+     if not _signature_allowed(
+         _address_bucket(client_address(request)), time.monotonic()
+     ):
+@@ -1157,6 +1200,8 @@
+     state.ended.set()
+     if state.sid is not None and _live_sids.get(state.sid) is state:
+         del _live_sids[state.sid]
++        # ZKRoutstr-API: its replies' signatures stay fetchable for a while.
++        _closed_sids[state.sid] = (time.monotonic(), state.h2_n)
+ 
+ 
+ def _mark_used(state: "SessionState") -> None:
+@@ -1548,6 +1593,11 @@
+     one (sent by newer sidecars; older ones put the provider's spelling in
+     ``model``). ``released``: the request's ``body_released`` arrived (the
+     provider had all of it)."""
++    if isinstance(billing, ZkBilling) and billing.session is not None:
++        # ZKRoutstr-API: nothing is held in the node's database; the request's
++        # charge adds to the connection's, which serverd settles at its end.
++        billing.session.record(request_charge(billing.session, usage, released))
++        return 0, None
+     images = getattr(billing, "kind", "chat") == "images"
+     if usage.get("flat") is True:
+         reported = usage.get("model", model)
+@@ -1708,6 +1758,8 @@
+             receipt["upstream_model"] = _pinned(billing)
+     receipt["http"] = state.framing
+     receipt["n"] = state.h2_n
++    if isinstance(billing, ZkBilling) and billing.session is not None:
++        receipt.update(billing.session.request_fields())
+     log_extra: dict[str, Any] = {"n": state.h2_n, "http": state.framing}
+     if state.h2_deposit is not None:
+         # The connection's first settled request: the deposit goes back,
+@@ -1823,6 +1875,18 @@
+     billing = state.billing
+     if billing is None or state.finalized:
+         return None
++    if isinstance(billing, ZkBilling) and billing.session is not None:
++        # ZKRoutstr-API: delivered with no usage is the request's worst
++        # case, else nothing; the connection settles at its end.
++        outcome = "worst_case" if state.body_released else "unissued"
++        worst = billing.session.in_flight or 0
++        billing.session.record(worst if state.body_released else 0)
++        state.finalized = True
++        state.h2_unsettled = {
++            **_unsettled_outcome(state, billing, 0, None, outcome),
++            **billing.session.request_fields(),
++        }
++        return outcome
+     try:
+         if state.body_released:
+             # The upstream got the complete request but no usage was settled.
+@@ -1933,8 +1997,13 @@
+     # The deposit's lease covers the connection up to its first settlement.
+     request_lifetime.set(_h2_deposit_lifetime(state.h2_idle_timeout))
+     try:
+-        await check_credential(auth, msg["offer_sig"])
+-        deposit = await reserve_deposit(auth, msg["offer_sig"])
++        # ZKRoutstr-API: the shape of ``auth`` picks the payment backend.
++        bearer = BearerBackend(check_credential, reserve_deposit)
++        opened = await backend_for(auth, bearer).open_setup(
++            auth, msg["offer_sig"], msg["nonce_c"]
++        )
++        deposit = opened.deposit
++        state.zk = opened.zk
+     except BillingError as exc:
+         raise SetupError(exc.status, str(exc), exc.detail) from exc
+     except Exception as exc:
+@@ -1948,18 +2017,14 @@
+     life = block.get("max_lifetime_s") if block is not None else None
+     if _is_int(life) and life > 0:
+         state.h2_max_lifetime = float(life)
+-    # The sidecar binds the sid to this value: the deposit's reservation id,
+-    # or a fresh random id when the offer asks for no deposit.
+-    escrow = (
+-        deposit.snapshot.release_id if deposit is not None else secrets.token_hex(16)
+-    )
++    # The sidecar binds the sid to this value (``SetupResult.escrow``).
+     setup = {
+         "type": "setup",
+         "v": 3,
+         "http": framing,
+         "nonce_c": msg["nonce_c"],
+         "armed": msg.get("armed", False),
+-        "escrow": f"conn-{escrow}",
++        "escrow": opened.escrow,
+     }
+     try:
+         try:
+@@ -1982,6 +2047,9 @@
+         state.h2_setup_deposit = await _h2_finish_deposit(
+             state, charge=False, reason="not_started"
+         )
++        if state.zk is not None:
++            # The provider never saw a request: the note state moves on at 0.
++            await zk_settle(state.zk)
+         raise
+     if deposit is not None:
+         logger.info(
+@@ -2202,15 +2270,21 @@
+     if state.h2_idle_since is None:
+         # The connection head is not written yet (armed time included; in
+         # framing "1.1" request 1 is already accepted).
+-        return started + SESSION_TIMEOUT_S
+-    if state.billing is not None:
+-        if state.released_at is None:
+-            return state.h2_request_at + SESSION_TIMEOUT_S
++        deadline = started + SESSION_TIMEOUT_S
++    elif state.billing is None:
++        deadline = state.h2_idle_since + min(state.h2_idle_timeout, state.h2_idle_secs)
++    elif state.released_at is None:
++        deadline = state.h2_request_at + SESSION_TIMEOUT_S
++    else:
+         deadline = state.released_at + POST_RELEASE_TIMEOUT_S
+         if state.h2_lifetime is not None:
+             deadline = min(deadline, state.h2_lifetime.deadline - SETTLE_GRACE_S)
+-        return deadline
+-    return state.h2_idle_since + min(state.h2_idle_timeout, state.h2_idle_secs)
++    if state.zk is not None:
++        # ZKRoutstr-API: a connection ends at ``zkapi_payment.MAX_CONNECTION_S``
++        # after setup, a request in flight included, so it settles before
++        # serverd's settlement window ends (on the loop's clock).
++        deadline = min(deadline, started + (state.zk.closes_at - state.zk.opened_at))
++    return deadline
+ 
+ 
+ async def _h2_reserve(msg: Any, state: SessionState) -> str:
+@@ -2263,7 +2337,16 @@
+     lifetime = _session_lifetime()
+     request_lifetime.set(lifetime)
+     try:
+-        if images:
++        billing: Billing
++        if state.zk is not None:
++            from .confidential import pinned_model
++
++            if state.offer_terms is None:
++                raise BillingError("the connection has no signed offer", 409)
++            billing = zk_billing(
++                state.zk, msg, pinned_model(state.offer_terms, msg["model"])
++            )
++        elif images:
+             billing = await reserve_image(
+                 msg.get("auth", "") or "",
+                 msg["model"],
+@@ -2559,6 +2642,13 @@
+         # The money first: the client may be gone, and telling it must not
+         # stand between a reservation and its end.
+         await _finalize(state)
++        if state.zk is not None:
++            if state.zk.outcome is None:
++                # One settlement per connection: the fee and its requests'
++                # charges, or 0 when it carried none.
++                await zk_settle(state.zk)
++            if last is not None:
++                last = {**last, **state.zk.connection_fields()}
+         if last is not None:
+             try:
+                 await websocket.send_text(
+--- a/routstr/payment/price.py
++++ b/routstr/payment/price.py
+@@ -1,4 +1,5 @@
+ import asyncio
++import os
+ import random
+ 
+ import httpx
+@@ -99,6 +100,11 @@
+ 
+ async def _fetch_btc_usd_price() -> float:
+     """Fetch the lowest BTC/USD price from multiple exchanges."""
++    fixed = os.environ.get("ROUTSTR_FIXED_BTC_USD", "")
++    if fixed:
++        # ZKRoutstr-API: no price lookups. routstr-core lists a model only once it has a sats price for its legacy
++        # sk- billing; a constant keeps that gate open offline. zkAPI charges are the gwei peg, never this.
++        return float(fixed)
+     async with httpx.AsyncClient(timeout=30.0) as client:
+         try:
+             tasks = [
+--- /dev/null
++++ b/routstr/zkapi_payment.py
+@@ -0,0 +1,557 @@
++"""Payment backends of a confidential connection (ZKRoutstr-API, protocol v1).
++
++@pipeline zkapi-payment
++
++``auth`` decides the backend: an ``sk-`` key or a Cashu token is the node's
++own bearer path (``BearerBackend``, unchanged: the credential check and the
++connection deposit of ``confidential.py``); a JSON zkAPI request
++(``ApiRequestV2`` whose payload is a ``routstr_confidential_session``) is
++``ZkApiBackend``.
++
++One zkAPI proof pays for one connection (ZKRoutstr-API/protocol/README.md):
++the setup reserves the proof's nullifier at the local ``serverd`` (which
++verifies the Groth16 proof) and names the connection
++``escrow = conn-<hex(nullifier)>``. The proof's solvency bound is the
++connection's budget. Any number of chat requests follow, one at a time, each
++admitted only if the session fee, the earlier requests' charges and this
++request's worst case fit the budget. A request's worst case comes from its
++``body_len`` (a prompt has at most as many tokens as its body has bytes, plus
++the chat template's), not the model's whole context. When the connection ends,
++``settle`` sends serverd one charge, ``min(fee + Σ charges, budget)``, and
++keeps the successor state serverd signs:
++
++=====================================================  ========================
++what happened to a request                             charge (gwei)
++=====================================================  ========================
++a usage frame with counts                              the peg, ≤ its worst case
++refused by the provider, an error before release       0
++an error after release, usage without counts, flat     its worst case
++=====================================================  ========================
++
++A connection with no request settles ``unissued`` at 0. A node that dies
++before settling leaves the session to serverd's deadline sweep (the whole
++budget, ``worst_case``). The prompt and the reply never pass through here:
++only the proof, the request's size and token counts, and the charges.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import json
++import math
++import os
++import re
++import secrets
++import time
++from collections.abc import Awaitable, Callable
++from dataclasses import dataclass, field
++from typing import Any, Protocol
++
++import httpx
++
++from .confidential import (
++    PROVIDER_REFUSAL_STATUSES,
++    REFUSAL_FRAMES,
++    UNBILLED_ERROR_STATUSES,
++    Billing,
++    BillingError,
++    check_credential,
++    frozen_cost_msats,
++    node_pubkey_hex,
++    reserve_deposit,
++    signed_offer_terms,
++)
++from .core import get_logger
++
++logger = get_logger(__name__)
++
++PROTOCOL = 1
++SESSION_MODE = "routstr_confidential_session"
++_HEX64 = re.compile(r"^[0-9a-f]{64}$")
++# The chat template's tokens on top of the prompt's bytes.
++PROMPT_MARGIN_TOKENS = 1024
++# A connection settles before serverd's settlement window (W = 1,020 s) ends:
++# no new request after MAX_CONNECTION_S - LAST_ADMISSION_S, and an idle
++# connection closes at MAX_CONNECTION_S.
++MAX_CONNECTION_S = 900
++LAST_ADMISSION_S = 60
++# Pauses before retrying a settle the local serverd did not answer.
++SETTLE_RETRY_DELAYS = (0.2, 1.0, 3.0, 10.0)
++
++
++def _env(name: str) -> str:
++    value = os.environ.get(name, "")
++    if not value:
++        raise BillingError(f"zkAPI payments are not configured ({name})", 503)
++    return value
++
++
++def _env_int(name: str) -> int:
++    raw = _env(name)
++    if not raw.isdigit():
++        raise BillingError(f"{name} must be a whole number", 503)
++    return int(raw)
++
++
++@dataclass(frozen=True)
++class Peg:
++    """The node's demo prices: gwei per 1k tokens, and the fee per connection."""
++
++    gwei_per_1k_in: int
++    gwei_per_1k_out: int
++    session_fee_gwei: int
++
++    @classmethod
++    def from_env(cls) -> Peg:
++        return cls(
++            _env_int("ZKAPI_GWEI_PER_1K_IN"),
++            _env_int("ZKAPI_GWEI_PER_1K_OUT"),
++            _env_int("ZKAPI_SESSION_FEE_GWEI"),
++        )
++
++    @property
++    def rates(self) -> dict[str, float]:
++        """In ``frozen_cost_msats``'s shape (its units are per 1k tokens)."""
++        return {
++            "in": float(self.gwei_per_1k_in),
++            "cached_in": float(self.gwei_per_1k_in),
++            "out": float(self.gwei_per_1k_out),
++        }
++
++    def as_json(self) -> dict[str, int]:
++        return {
++            "gwei_per_1k_in": self.gwei_per_1k_in,
++            "gwei_per_1k_out": self.gwei_per_1k_out,
++            "session_fee_gwei": self.session_fee_gwei,
++        }
++
++    def request_worst(
++        self, context_length: int, body_len: int, max_tokens: int, margin: int
++    ) -> int:
++        """The most one request can cost (protocol §6), without the fee."""
++        prompt = min(context_length, body_len + PROMPT_MARGIN_TOKENS)
++        return math.ceil(
++            (
++                prompt * self.gwei_per_1k_in
++                + (max_tokens + margin) * self.gwei_per_1k_out
++            )
++            / 1000
++        )
++
++
++def offer_block(peg: Peg) -> dict[str, Any] | None:
++    """The signed offer's ``zkapi`` block (protocol §3), or None when this
++    node takes no zkAPI payments."""
++    deployment_id = os.environ.get("ZKAPI_DEPLOYMENT_ID", "")
++    deployment_sha = os.environ.get("ZKAPI_DEPLOYMENT_SHA256", "")
++    if not deployment_id or not _HEX64.match(deployment_sha):
++        return None
++    return {
++        "protocol": PROTOCOL,
++        "deployment_id": deployment_id,
++        "trusted_deployment_sha256": deployment_sha,
++        "peg": peg.as_json(),
++        "prompt_margin_tokens": PROMPT_MARGIN_TOKENS,
++        "max_connection_s": MAX_CONNECTION_S,
++    }
++
++
++@dataclass
++class ZkSession:
++    """One connection's zkAPI payment, from its setup to its settlement."""
++
++    request: dict[str, Any]
++    client_request_id: str
++    payload_hash: str
++    nullifier: str
++    bound: int
++    peg: Peg
++    # The signed offer's context lengths (by model id) and completion margin.
++    context_lengths: dict[str, int]
++    margin: int
++    opened_at: float = field(default_factory=time.monotonic)
++    # The settled requests' charges, and the request in flight (its worst case).
++    charges: list[int] = field(default_factory=list)
++    in_flight: int | None = None
++    # The signed successor once settled, and how it was settled.
++    successor: dict[str, Any] | None = None
++    outcome: str | None = None
++    charge_gwei: int | None = None
++    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
++
++    @property
++    def escrow(self) -> str:
++        return f"conn-{self.nullifier}"
++
++    @property
++    def started(self) -> bool:
++        return bool(self.charges) or self.in_flight is not None
++
++    @property
++    def spent(self) -> int:
++        """The fee (once there is a request) plus the settled requests."""
++        fee = self.peg.session_fee_gwei if self.started else 0
++        return fee + sum(self.charges)
++
++    @property
++    def closes_at(self) -> float:
++        return self.opened_at + MAX_CONNECTION_S
++
++    def record(self, charge: int) -> None:
++        """Settle the request in flight at ``charge`` (never above its worst)."""
++        worst = self.in_flight if self.in_flight is not None else charge
++        self.charges.append(min(charge, worst))
++        self.in_flight = None
++
++    def connection_charge(self) -> tuple[str, int]:
++        """The connection's outcome and charge for serverd."""
++        if not self.started:
++            return "unissued", 0
++        return "measured", min(self.spent, self.bound)
++
++    def request_fields(self) -> dict[str, Any]:
++        """A request receipt's ``zkapi`` block (protocol §6)."""
++        return {
++            "zkapi": {
++                "n": len(self.charges),
++                "charge_gwei": self.charges[-1] if self.charges else 0,
++                "spent_gwei": self.spent,
++                "budget_gwei": self.bound,
++                "peg": self.peg.as_json(),
++            }
++        }
++
++    def connection_fields(self) -> dict[str, Any]:
++        """The connection's last frame's ``zkapi`` block (protocol §6)."""
++        return {
++            "zkapi": {
++                "client_request_id": self.client_request_id,
++                "outcome": self.outcome,
++                "charge_gwei": self.charge_gwei,
++                "successor": self.successor,
++            }
++        }
++
++
++@dataclass
++class ZkBilling(Billing):
++    """A request reservation backed by a zkAPI session, not a node balance.
++    ``reserved_msats`` is 0: nothing is held in the node's database."""
++
++    session: ZkSession | None = None
++
++
++@dataclass
++class SetupResult:
++    escrow: str
++    deposit: Billing | None
++    zk: ZkSession | None
++
++
++class PaymentBackend(Protocol):
++    async def open_setup(
++        self, auth: str, offer_sig: str, nonce_c: str
++    ) -> SetupResult: ...
++
++
++class BearerBackend:
++    """An ``sk-`` key or a Cashu token: the node's credential check and its
++    connection deposit, exactly as before. The caller passes the two
++    functions (``confidential_ws`` passes its own names, which its tests
++    patch)."""
++
++    def __init__(
++        self,
++        check: Callable[[str, str], Awaitable[str]] = check_credential,
++        reserve: Callable[[str, str], Awaitable[Billing | None]] = reserve_deposit,
++    ) -> None:
++        self.check = check
++        self.reserve = reserve
++
++    async def open_setup(self, auth: str, offer_sig: str, nonce_c: str) -> SetupResult:
++        await self.check(auth, offer_sig)
++        deposit = await self.reserve(auth, offer_sig)
++        # The sidecar binds the sid to this value: the deposit's reservation
++        # id, or a fresh random id when the offer asks for no deposit.
++        escrow = (
++            deposit.snapshot.release_id
++            if deposit is not None
++            else secrets.token_hex(16)
++        )
++        return SetupResult(f"conn-{escrow}", deposit, None)
++
++
++def is_zk_auth(auth: str) -> bool:
++    return auth.lstrip().startswith("{")
++
++
++def backend_for(auth: str, bearer: BearerBackend | None = None) -> PaymentBackend:
++    if is_zk_auth(auth):
++        return ZkApiBackend()
++    return bearer if bearer is not None else BearerBackend()
++
++
++def _refuse(message: str, status: int = 400) -> BillingError:
++    return BillingError(
++        message, status, {"error": {"type": "zkapi_refused", "message": message}}
++    )
++
++
++def _strip0x(value: Any) -> str:
++    text = str(value)
++    return text[2:] if text.startswith("0x") else text
++
++
++class ZkApiBackend:
++    """A zkAPI connection: reserve at setup, requests within the budget, one
++    settlement at its end."""
++
++    def __init__(self) -> None:
++        self.serverd = _env("ZKAPI_SERVERD_URL").rstrip("/")
++        self.settle_url = _env("ZKAPI_SETTLE_URL").rstrip("/")
++        self.peg = Peg.from_env()
++
++    def _parse(
++        self, auth: str, offer_sig: str, nonce_c: str
++    ) -> tuple[dict[str, Any], dict[str, Any]]:
++        try:
++            request = json.loads(auth)
++            payload = json.loads(request["payload"])
++        except (ValueError, KeyError, TypeError) as exc:
++            raise _refuse("auth is not a zkAPI request") from exc
++        if not isinstance(request, dict) or not isinstance(payload, dict):
++            raise _refuse("auth is not a zkAPI request")
++        if payload.get("mode") != SESSION_MODE or payload.get("version") != PROTOCOL:
++            raise _refuse("not a routstr_confidential_session v1 request")
++        # The proof binds these through authorization_tag (serverd checks the
++        # binding and the tag); the node checks they name this connection.
++        if payload.get("node_pubkey") != node_pubkey_hex():
++            raise _refuse("the session names another node key")
++        if (
++            payload.get("offer_sig_hash")
++            != hashlib.sha256(offer_sig.encode()).hexdigest()
++        ):
++            raise _refuse("the session names another signed offer")
++        if not (isinstance(nonce_c, str) and _HEX64.match(nonce_c)):
++            raise _refuse("nonce_c must be 64 lowercase hex")
++        if (
++            payload.get("nonce_c") != nonce_c
++            or request.get("client_request_id") != nonce_c
++        ):
++            raise _refuse("the session names another nonce_c")
++        return request, payload
++
++    async def open_setup(self, auth: str, offer_sig: str, nonce_c: str) -> SetupResult:
++        request, _ = self._parse(auth, offer_sig, nonce_c)
++        terms = signed_offer_terms(offer_sig)
++        if terms is None:
++            raise BillingError(
++                "the signed offer is unknown or expired; refetch /v1/confidential/offer",
++                409,
++                {"error": {"type": "offer_expired"}},
++            )
++        try:
++            bound = int(request["public_inputs"]["solvency_bound"])
++        except (KeyError, TypeError, ValueError) as exc:
++            raise _refuse("the request has no solvency bound") from exc
++        contexts = {
++            model: length
++            for model, length in terms.context_lengths.items()
++            if isinstance(length, int) and length > 0
++        }
++        margin = terms.reserve_margin_tokens
++        smallest = min(
++            (self.peg.request_worst(c, 1, 1, margin) for c in contexts.values()),
++            default=None,
++        )
++        if smallest is None or self.peg.session_fee_gwei + smallest > bound:
++            # Refused before anything is reserved: the note state stays usable.
++            raise _refuse(
++                f"the budget {bound} gwei does not cover the fee and one request",
++                402,
++            )
++        try:
++            async with httpx.AsyncClient(timeout=30.0) as client:
++                reply = await client.post(
++                    f"{self.serverd}/v2/routstr/sessions", json=request
++                )
++        except httpx.HTTPError as exc:
++            # serverd may have reserved without answering: release it at 0 so
++            # its sweep doesn't charge the budget for a connection that never
++            # opened.
++            await _release(
++                self.settle_url, nonce_c, str(request.get("payload_hash", ""))
++            )
++            raise BillingError("the zkAPI server is unreachable", 503) from exc
++        body = _json(reply)
++        if reply.status_code != 201 or body.get("status") != "reserved":
++            # An error_code, never the request (it carries the proof).
++            code = body.get("error_code") if isinstance(body, dict) else None
++            raise _refuse(
++                f"the zkAPI server refused the session ({reply.status_code} {code})",
++                409 if reply.status_code == 409 else 402,
++            )
++        nullifier = _strip0x(body.get("request_nullifier"))
++        if not _HEX64.match(nullifier.rjust(64, "0")):
++            raise BillingError("the zkAPI server named an invalid nullifier", 502)
++        session = ZkSession(
++            request=request,
++            client_request_id=nonce_c,
++            payload_hash=str(request["payload_hash"]),
++            nullifier=nullifier.rjust(64, "0"),
++            bound=bound,
++            peg=self.peg,
++            context_lengths=contexts,
++            margin=margin,
++        )
++        logger.info("zkapi: session reserved", extra={"bound_gwei": bound})
++        return SetupResult(session.escrow, None, session)
++
++
++def _json(reply: httpx.Response) -> dict[str, Any]:
++    try:
++        value = reply.json()
++    except ValueError:
++        return {}
++    return value if isinstance(value, dict) else {}
++
++
++async def _release(settle_url: str, client_request_id: str, payload_hash: str) -> None:
++    """Settle a session serverd may or may not hold at 0 (``unissued``);
++    serverd refuses it when nothing was reserved, which is fine."""
++    try:
++        async with httpx.AsyncClient(timeout=10.0) as client:
++            await client.post(
++                f"{settle_url}/internal/routstr/settle/{client_request_id}",
++                json={
++                    "payload_hash": payload_hash,
++                    "outcome": "unissued",
++                    "charge_gwei": 0,
++                },
++                headers={"x-zkapi-node-secret": _env("ZKAPI_ROUTSTR_SETTLE_SECRET")},
++            )
++    except (httpx.HTTPError, BillingError) as exc:
++        logger.warning("zkapi: release failed: %s", type(exc).__name__)
++
++
++def zk_billing(
++    session: ZkSession, msg: dict[str, Any], upstream_model: str
++) -> ZkBilling:
++    """Admit one request on the connection if it fits the budget at its worst
++    case (protocol §5). The node has already checked the request's fields."""
++    if session.outcome is not None:
++        raise _refuse("the connection is settled", 409)
++    if session.in_flight is not None:
++        raise _refuse("a request is already in flight", 409)
++    if msg.get("kind", "chat") != "chat":
++        raise _refuse("a zkAPI connection serves chat only")
++    if time.monotonic() > session.closes_at - LAST_ADMISSION_S:
++        raise _refuse("the connection is closing; open a new one", 409)
++    model = msg.get("model")
++    max_tokens, body_len = msg.get("max_tokens"), msg.get("body_len")
++    context = session.context_lengths.get(str(model))
++    if context is None:
++        raise _refuse(f"model {model!r} has no signed context length")
++    if not isinstance(max_tokens, int) or not isinstance(body_len, int):
++        raise _refuse("a request needs max_tokens and body_len")
++    worst = session.peg.request_worst(context, body_len, max_tokens, session.margin)
++    fee = 0 if session.started else session.peg.session_fee_gwei
++    if session.spent + fee + worst > session.bound:
++        left = session.bound - session.spent - fee
++        raise _refuse(
++            f"the request's worst case ({worst} gwei) does not fit the budget"
++            f" ({left} gwei left); open a new connection",
++            402,
++        )
++    session.in_flight = worst
++    return ZkBilling(
++        key_hash="",
++        model_id=str(model),
++        candidate=None,
++        reserved_msats=0,
++        snapshot=None,
++        rates=session.peg.rates,
++        max_tokens=max_tokens,
++        upstream_model=upstream_model,
++        session=session,
++    )
++
++
++def request_charge(session: ZkSession, usage: dict[str, Any], released: bool) -> int:
++    """One request's charge from its usage frame, by the table above."""
++    worst = session.in_flight if session.in_flight is not None else 0
++    if usage.get("flat") is True:
++        # A flat (image) settlement on a chat connection: a protocol breach.
++        return worst
++    if usage.get("refused") in REFUSAL_FRAMES:
++        return 0
++    status = usage.get("error_status")
++    if isinstance(status, int) and not isinstance(status, bool):
++        if (
++            not released
++            or status in UNBILLED_ERROR_STATUSES
++            or status in PROVIDER_REFUSAL_STATUSES
++        ):
++            return 0
++        return worst
++    cost = frozen_cost_msats(session.peg.rates, usage.get("usage", usage), worst)
++    return worst if cost is None else cost
++
++
++async def settle(session: ZkSession) -> dict[str, Any] | None:
++    """Settle the connection with serverd (retried; an exact retry returns the
++    stored successor) and keep the signed successor. ``None`` if serverd
++    stayed unreachable: its deadline sweep then settles at the budget, and the
++    client recovers the successor from ``GET /v2/requests/{id}``."""
++    async with session.lock:
++        if session.successor is not None:
++            return session.successor
++        outcome, charge_gwei = session.connection_charge()
++        secret = _env("ZKAPI_ROUTSTR_SETTLE_SECRET")
++        url = (
++            f"{_env('ZKAPI_SETTLE_URL').rstrip('/')}"
++            f"/internal/routstr/settle/{session.client_request_id}"
++        )
++        body = {
++            "payload_hash": session.payload_hash,
++            "outcome": outcome,
++            "charge_gwei": charge_gwei,
++        }
++        for delay in (*SETTLE_RETRY_DELAYS, None):
++            try:
++                async with httpx.AsyncClient(timeout=30.0) as client:
++                    reply = await client.post(
++                        url, json=body, headers={"x-zkapi-node-secret": secret}
++                    )
++                if reply.status_code == 200:
++                    successor = _json(reply)
++                    session.successor = successor
++                    session.outcome = outcome
++                    session.charge_gwei = int(
++                        successor.get("charge_applied", charge_gwei)
++                    )
++                    logger.info(
++                        "zkapi: connection settled",
++                        extra={
++                            "outcome": outcome,
++                            "charge_gwei": session.charge_gwei,
++                            "requests": len(session.charges),
++                        },
++                    )
++                    return successor
++                logger.warning(
++                    "zkapi: settle refused",
++                    extra={
++                        "status": reply.status_code,
++                        "error_code": _json(reply).get("error_code"),
++                    },
++                )
++                if reply.status_code < 500:
++                    break
++            except httpx.HTTPError as exc:
++                logger.warning("zkapi: settle failed: %s", type(exc).__name__)
++            if delay is not None:
++                await asyncio.sleep(delay)
++        session.outcome = outcome
++        return None
+--- a/tests/unit/test_confidential_e2ee.py
++++ b/tests/unit/test_confidential_e2ee.py
+@@ -4,6 +4,7 @@
+ from __future__ import annotations
+ 
+ import json
++import time
+ from typing import Any
+ 
+ import httpx
+@@ -109,7 +110,12 @@
+     "signing_address": "cd" * 32,
+     "signing_algo": "ed25519",
+ }
+-PATH = "/v1/confidential/signature/chatcmpl-1?model=z-ai/glm-5.3-flash&signing_algo=ed25519"
++# ZKRoutstr-API: the route needs the sid of a paid connection (protocol v1 §5).
++SID = "ef" * 32
++PATH = (
++    "/v1/confidential/signature/chatcmpl-1?model=z-ai/glm-5.3-flash"
++    f"&signing_algo=ed25519&sid={SID}"
++)
+ 
+ 
+ @pytest.fixture
+@@ -117,6 +123,9 @@
+     monkeypatch.setattr(settings, "confidential_signature_url", SIG_URL)
+     monkeypatch.setattr(settings, "confidential_sidecar_token", "t" * 32)
+     monkeypatch.setattr(cws, "_signature_hits", {})
++    # A connection that closed just now after many requests.
++    monkeypatch.setattr(cws, "_closed_sids", {SID: (time.monotonic(), 1_000)})
++    monkeypatch.setattr(cws, "_sid_fetches", {})
+     monkeypatch.setattr(cws.asyncio, "sleep", _no_sleep)
+     return TestClient(_app())
+ 
+--- /dev/null
++++ b/tests/unit/test_zkapi_payment.py
+@@ -0,0 +1,465 @@
++"""ZKRoutstr-API (protocol v1): one zkAPI proof per connection, requests
++admitted within its budget, one settlement at its end; the offer's zkapi block;
++the setup checks.
++
++@pipeline zkapi-payment
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import time
++from pathlib import Path
++
++import pytest
++
++import routstr.zkapi_payment as zk
++from routstr.confidential import BillingError
++
++PEG = zk.Peg(gwei_per_1k_in=10, gwei_per_1k_out=50, session_fee_gwei=7)
++NODE = "ab" * 32
++NONCE = "cd" * 32
++OFFER_SIG = "offer-signature"
++MODEL = "z-ai/glm-5.3-flash"
++CONTEXT = 1_048_576
++MARGIN = 16
++
++
++def session(bound: int = 100_000) -> zk.ZkSession:
++    return zk.ZkSession(
++        request={},
++        client_request_id=NONCE,
++        payload_hash="0x1",
++        nullifier="00" * 32,
++        bound=bound,
++        peg=PEG,
++        context_lengths={MODEL: CONTEXT, "small/model": 4_096},
++        margin=MARGIN,
++    )
++
++
++def chat(max_tokens: int = 512, body_len: int = 2_000, model: str = MODEL) -> dict:
++    return {
++        "kind": "chat",
++        "model": model,
++        "max_tokens": max_tokens,
++        "body_len": body_len,
++    }
++
++
++def admit(s: zk.ZkSession, **kw: int) -> zk.ZkBilling:
++    return zk.zk_billing(s, chat(**kw), MODEL)
++
++
++# --- the worst case of a request -------------------------------------------------
++
++
++def test_the_worst_case_comes_from_the_body_not_the_context() -> None:
++    # ceil(((2_000 + 1_024) × 10 + (512 + 16) × 50) / 1000) = ceil(56.64)
++    assert PEG.request_worst(CONTEXT, 2_000, 512, MARGIN) == 57
++
++
++def test_the_worst_case_never_exceeds_the_context() -> None:
++    # A body longer than the context: the context bounds the prompt.
++    assert PEG.request_worst(4_096, 100_000, 1, MARGIN) == 41 + 1
++
++
++# --- admission ----------------------------------------------------------------------
++
++
++def test_requests_are_admitted_while_they_fit_the_budget() -> None:
++    s = session(bound=7 + 57 + 57)
++    admit(s)
++    s.record(57)
++    admit(s)
++    s.record(57)
++    with pytest.raises(BillingError) as refused:
++        admit(s)
++    assert refused.value.status == 402
++
++
++def test_the_fee_counts_once_per_connection() -> None:
++    s = session()
++    admit(s)
++    s.record(10)
++    admit(s)
++    s.record(20)
++    assert s.spent == 7 + 10 + 20
++    assert s.connection_charge() == ("measured", 37)
++
++
++def test_one_request_at_a_time() -> None:
++    s = session()
++    admit(s)
++    with pytest.raises(BillingError) as refused:
++        admit(s)
++    assert refused.value.status == 409
++
++
++def test_a_model_without_a_signed_context_is_refused() -> None:
++    with pytest.raises(BillingError):
++        zk.zk_billing(session(), chat(model="other/model"), "other/model")
++
++
++def test_a_settled_connection_takes_no_request() -> None:
++    s = session()
++    s.outcome = "measured"
++    with pytest.raises(BillingError):
++        admit(s)
++
++
++def test_no_request_near_the_connection_cap(monkeypatch: pytest.MonkeyPatch) -> None:
++    s = session()
++    late = s.opened_at + zk.MAX_CONNECTION_S - zk.LAST_ADMISSION_S + 1
++    monkeypatch.setattr(zk.time, "monotonic", lambda: late)
++    with pytest.raises(BillingError) as refused:
++        admit(s)
++    assert refused.value.status == 409
++
++
++# --- a request's charge ----------------------------------------------------------------
++
++
++def test_usage_is_charged_at_the_peg() -> None:
++    s = session()
++    admit(s)
++    usage = {"usage": {"prompt_tokens": 1_000, "completion_tokens": 200}}
++    # 1000 × 10 / 1000 + 200 × 50 / 1000 = 20 (no fee: that is per connection)
++    assert zk.request_charge(s, usage, True) == 20
++
++
++def test_usage_is_never_charged_above_the_requests_worst_case() -> None:
++    s = session()
++    admit(s)
++    usage = {"usage": {"prompt_tokens": 10_000_000, "completion_tokens": 0}}
++    assert zk.request_charge(s, usage, True) == 57
++
++
++@pytest.mark.parametrize("status", [401, 402, 403, 404, 429, 503])
++def test_provider_refusals_cost_nothing(status: int) -> None:
++    s = session()
++    admit(s)
++    assert zk.request_charge(s, {"error_status": status}, True) == 0
++
++
++def test_a_refused_stream_costs_nothing() -> None:
++    s = session()
++    admit(s)
++    assert zk.request_charge(s, {"refused": "rst_stream"}, True) == 0
++
++
++def test_an_error_before_release_costs_nothing() -> None:
++    s = session()
++    admit(s)
++    assert zk.request_charge(s, {"error_status": 500}, False) == 0
++
++
++def test_an_error_after_release_is_the_requests_worst_case() -> None:
++    s = session()
++    admit(s)
++    assert zk.request_charge(s, {"error_status": 500}, True) == 57
++
++
++def test_usage_without_counts_is_the_requests_worst_case() -> None:
++    s = session()
++    admit(s)
++    assert zk.request_charge(s, {"usage": {}}, True) == 57
++
++
++# --- the connection's settlement --------------------------------------------------------
++
++
++def test_a_connection_without_requests_is_unissued() -> None:
++    assert session().connection_charge() == ("unissued", 0)
++
++
++def test_the_connection_charge_is_capped_at_the_budget() -> None:
++    s = session(bound=100)
++    s.in_flight = 200  # admitted under another bound
++    s.record(200)
++    assert s.connection_charge() == ("measured", 100)
++
++
++def test_receipt_blocks() -> None:
++    s = session()
++    admit(s)
++    s.record(20)
++    assert s.request_fields()["zkapi"] == {
++        "n": 1,
++        "charge_gwei": 20,
++        "spent_gwei": 27,
++        "budget_gwei": 100_000,
++        "peg": PEG.as_json(),
++    }
++    assert set(s.connection_fields()["zkapi"]) == {
++        "client_request_id",
++        "outcome",
++        "charge_gwei",
++        "successor",
++    }
++
++
++# --- the offer's zkapi block ------------------------------------------------------------
++
++
++def test_the_offer_block_names_the_deployment_and_the_peg(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    monkeypatch.setenv("ZKAPI_DEPLOYMENT_ID", "zkroutstr-11155111-1")
++    monkeypatch.setenv("ZKAPI_DEPLOYMENT_SHA256", "aa" * 32)
++    assert zk.offer_block(PEG) == {
++        "protocol": 1,
++        "deployment_id": "zkroutstr-11155111-1",
++        "trusted_deployment_sha256": "aa" * 32,
++        "peg": {"gwei_per_1k_in": 10, "gwei_per_1k_out": 50, "session_fee_gwei": 7},
++        "prompt_margin_tokens": 1024,
++        "max_connection_s": 900,
++    }
++
++
++def test_no_deployment_no_offer_block(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("ZKAPI_DEPLOYMENT_ID", raising=False)
++    assert zk.offer_block(PEG) is None
++
++
++# --- setup ------------------------------------------------------------------------------
++
++ENV = {
++    "ZKAPI_SERVERD_URL": "http://127.0.0.1:1",
++    "ZKAPI_SETTLE_URL": "http://127.0.0.1:2",
++    "ZKAPI_GWEI_PER_1K_IN": "10",
++    "ZKAPI_GWEI_PER_1K_OUT": "50",
++    "ZKAPI_SESSION_FEE_GWEI": "7",
++    "ZKAPI_ROUTSTR_SETTLE_SECRET": "s" * 40,
++}
++
++
++def test_the_auth_shape_picks_the_backend(monkeypatch: pytest.MonkeyPatch) -> None:
++    for name, value in ENV.items():
++        monkeypatch.setenv(name, value)
++    assert isinstance(zk.backend_for('{"payload": "{}"}'), zk.ZkApiBackend)
++    assert isinstance(zk.backend_for("sk-" + "0" * 64), zk.BearerBackend)
++    assert isinstance(zk.backend_for("cashuA..."), zk.BearerBackend)
++
++
++def _auth(**overrides: object) -> str:
++    payload = {
++        "mode": zk.SESSION_MODE,
++        "version": 1,
++        "node_pubkey": NODE,
++        "offer_sig_hash": hashlib.sha256(OFFER_SIG.encode()).hexdigest(),
++        "nonce_c": NONCE,
++    }
++    payload.update(overrides)
++    return json.dumps(
++        {
++            "client_request_id": NONCE,
++            "payload": json.dumps(payload),
++            "payload_hash": "0x1",
++            "public_inputs": {"solvency_bound": "100000"},
++        }
++    )
++
++
++@pytest.fixture
++def backend(monkeypatch: pytest.MonkeyPatch) -> zk.ZkApiBackend:
++    for name, value in ENV.items():
++        monkeypatch.setenv(name, value)
++    monkeypatch.setattr(zk, "node_pubkey_hex", lambda: NODE)
++    return zk.ZkApiBackend()
++
++
++def test_a_session_for_this_node_offer_and_nonce_parses(
++    backend: zk.ZkApiBackend,
++) -> None:
++    _, payload = backend._parse(_auth(), OFFER_SIG, NONCE)
++    assert payload["nonce_c"] == NONCE
++
++
++@pytest.mark.parametrize(
++    ("auth", "offer_sig", "nonce_c"),
++    [
++        (_auth(node_pubkey="ef" * 32), OFFER_SIG, NONCE),  # another node
++        (_auth(), "another-offer", NONCE),  # another signed offer
++        (_auth(), OFFER_SIG, "ef" * 32),  # another setup nonce
++        (_auth(mode="openrouter_ephemeral_lease"), OFFER_SIG, NONCE),
++        (_auth(version=2), OFFER_SIG, NONCE),
++        ("{not json", OFFER_SIG, NONCE),
++    ],
++)
++def test_a_session_for_another_connection_is_refused(
++    backend: zk.ZkApiBackend, auth: str, offer_sig: str, nonce_c: str
++) -> None:
++    with pytest.raises(BillingError):
++        backend._parse(auth, offer_sig, nonce_c)
++
++
++class _Terms:
++    context_lengths = {MODEL: CONTEXT}
++    reserve_margin_tokens = MARGIN
++
++
++async def test_a_budget_below_the_fee_and_one_request_is_refused_before_reserving(
++    backend: zk.ZkApiBackend, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    monkeypatch.setattr(zk, "signed_offer_terms", lambda _sig: _Terms())
++    auth = json.loads(_auth())
++    auth["public_inputs"]["solvency_bound"] = "10"
++    with pytest.raises(BillingError) as refused:
++        await backend.open_setup(json.dumps(auth), OFFER_SIG, NONCE)
++    assert refused.value.status == 402
++
++
++async def test_an_unreachable_serverd_releases_the_session_at_zero(
++    backend: zk.ZkApiBackend, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    import httpx
++    import respx
++
++    monkeypatch.setattr(zk, "signed_offer_terms", lambda _sig: _Terms())
++    with respx.mock() as mock:
++        mock.post("http://127.0.0.1:1/v2/routstr/sessions").mock(
++            side_effect=httpx.ReadTimeout("slow")
++        )
++        release = mock.post(f"http://127.0.0.1:2/internal/routstr/settle/{NONCE}").mock(
++            return_value=httpx.Response(404)
++        )
++        with pytest.raises(BillingError) as failed:
++            await backend.open_setup(_auth(), OFFER_SIG, NONCE)
++    assert failed.value.status == 503
++    assert release.called
++    sent = json.loads(release.calls.last.request.content)
++    assert sent == {"payload_hash": "0x1", "outcome": "unissued", "charge_gwei": 0}
++
++
++def test_the_connection_closes_at_its_cap() -> None:
++    s = session()
++    assert s.closes_at - s.opened_at == zk.MAX_CONNECTION_S
++    assert s.opened_at <= time.monotonic()
++
++
++def test_a_request_in_flight_ends_at_the_connection_cap() -> None:
++    # Admitted at 839 s and released: v2's 600 s after release would run past
++    # serverd's settlement window (1,020 s); the cap holds instead.
++    from routstr.confidential_ws import SessionState, _h2_deadline
++
++    state = SessionState()
++    state.zk = session()
++    state.h2_idle_since = 0.0
++    state.billing = object()  # type: ignore[assignment]
++    state.h2_request_at = 839.0
++    state.released_at = 840.0
++    assert _h2_deadline(state, 0.0) == zk.MAX_CONNECTION_S
++    state.zk = None
++    assert _h2_deadline(state, 0.0) > zk.MAX_CONNECTION_S
++
++
++# --- the signature route's sid gate (confidential_ws) -------------------------------------
++
++
++def test_signatures_need_a_known_sid_and_are_counted(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    import routstr.confidential_ws as cws
++
++    sid = "ef" * 32
++    monkeypatch.setattr(cws, "_live_sids", {})
++    monkeypatch.setattr(cws, "_closed_sids", {sid: (100.0, 2)})
++    monkeypatch.setattr(cws, "_sid_fetches", {})
++    assert not cws._signature_sid_allowed("00" * 32, 101.0)
++    # 2 requests: up to 2 + 3 fetches.
++    allowed = [cws._signature_sid_allowed(sid, 101.0) for _ in range(6)]
++    assert allowed == [True] * 5 + [False]
++
++
++def test_a_closed_sids_signatures_expire(monkeypatch: pytest.MonkeyPatch) -> None:
++    import routstr.confidential_ws as cws
++
++    sid = "ef" * 32
++    monkeypatch.setattr(cws, "_live_sids", {})
++    monkeypatch.setattr(cws, "_closed_sids", {sid: (100.0, 2)})
++    monkeypatch.setattr(cws, "_sid_fetches", {})
++    assert not cws._signature_sid_allowed(sid, 100.0 + cws.SIGNATURE_SID_TTL_S + 1)
++
++
++# --- protocol/vectors (ZKRoutstr-API/protocol, generated by make-vectors.py) ---------------
++
++VECTORS = Path(__file__).resolve().parents[4] / "protocol" / "vectors"
++
++
++def _vector(name: str) -> dict:
++    path = VECTORS / f"{name}.json"
++    if not path.exists():
++        pytest.skip(f"no {path} (outside ZKRoutstr-API)")
++    return json.loads(path.read_text())
++
++
++def _vector_session(doc: dict, budget: int) -> zk.ZkSession:
++    terms = doc["terms"]
++    return zk.ZkSession(
++        request={},
++        client_request_id=NONCE,
++        payload_hash="0x1",
++        nullifier="00" * 32,
++        bound=budget,
++        peg=zk.Peg(**terms["peg"]),
++        context_lengths=terms["context_lengths"],
++        margin=terms["reserve_margin_tokens"],
++    )
++
++
++def test_the_settlement_vectors_hold() -> None:
++    doc = _vector("settlement")
++    for case in doc["cases"]:
++        s = _vector_session(doc, 100_000)
++        zk.zk_billing(s, case["request"], case["request"]["model"])
++        assert s.in_flight == case["worst_case_gwei"], case["name"]
++        assert (
++            zk.request_charge(s, case["usage_frame"], case["released"])
++            == case["charge_gwei"]
++        ), case["name"]
++
++
++def test_the_connection_vectors_hold() -> None:
++    doc = _vector("connection")
++    for case in doc["cases"]:
++        s = _vector_session(doc, case["budget_gwei"])
++        for step in case["requests"]:
++            msg = step["request"]
++            if not step["admitted"]:
++                with pytest.raises(BillingError) as refused:
++                    zk.zk_billing(s, msg, msg["model"])
++                assert refused.value.status == step["status"], case["name"]
++                continue
++            zk.zk_billing(s, msg, msg["model"])
++            assert s.in_flight == step["worst_case_gwei"], case["name"]
++            s.record(zk.request_charge(s, step["usage_frame"], step["released"]))
++            assert (s.charges[-1], s.spent) == (
++                step["charge_gwei"],
++                step["spent_gwei"],
++            ), case["name"]
++        assert s.connection_charge() == (case["outcome"], case["charge_gwei"]), case[
++            "name"
++        ]
++
++
++def test_the_payload_vectors_hold(monkeypatch: pytest.MonkeyPatch) -> None:
++    doc = _vector("payload")
++    for name, value in ENV.items():
++        monkeypatch.setenv(name, value)
++    monkeypatch.setattr(zk, "node_pubkey_hex", lambda: doc["node_pubkey"])
++    backend = zk.ZkApiBackend()
++    for case in doc["cases"]:
++        auth = json.dumps(
++            {
++                "client_request_id": case["client_request_id"],
++                "payload": json.dumps(case["payload"]),
++            }
++        )
++        try:
++            backend._parse(auth, doc["offer_sig"], doc["nonce_c"])
++            verdict = "accepted"
++        except BillingError as refused:
++            verdict = f"refused {refused.status}"
++        assert verdict == case["verdict"], case["name"]

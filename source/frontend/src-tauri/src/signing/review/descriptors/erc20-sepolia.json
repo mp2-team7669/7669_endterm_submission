@@ -1,0 +1,156 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LedgerHQ/clear-signing-erc7730-registry/master/specs/erc7730-v1.schema.json",
+  "context": {
+    "id": "Sepolia ERC-20 Tokens",
+    "contract": {
+      "deployments": [
+        { "chainId": 11155111, "address": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238" },
+        { "chainId": 11155111, "address": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14" },
+        { "chainId": 11155111, "address": "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357" },
+        { "chainId": 11155111, "address": "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0" },
+        { "chainId": 11155111, "address": "0x779877A7B0D9E8603169DdbD7836e478b4624789" },
+        { "chainId": 11155111, "address": "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984" },
+        { "chainId": 11155111, "address": "0x88541670E55cC00bEEFD87eB59EDd1b7C511AC9a" },
+        { "chainId": 11155111, "address": "0x29f2D40B0605204364af54EC677bD022dA425d03" },
+        { "chainId": 11155111, "address": "0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4" },
+        { "chainId": 11155111, "address": "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9" },
+        { "chainId": 11155111, "address": "0xc4bF5CbDaBE595361438F8c6a187bDc330539c60" },
+        { "chainId": 11155111, "address": "0xf805ce4F96e0EdD6f0b6cd4be22B34b92373d696" }
+      ]
+    }
+  },
+  "metadata": {
+    "owner": "PAWS Bundled Sepolia Token List",
+    "info": { "legalName": "Pinned Sepolia ERC-20 Tokens" },
+    "constants": {
+      "maxApprovalThreshold": "0x8000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "tokens": {
+      "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": {
+        "symbol": "USDC",
+        "decimals": 6,
+        "name": "USD Coin (Circle)"
+      },
+      "0xfff9976782d46cc05630d1f6ebab18b2324d6b14": {
+        "symbol": "WETH",
+        "decimals": 18,
+        "name": "Wrapped Ether (WETH9)"
+      },
+      "0xff34b3d4aee8ddcd6f9afffb6fe49bd371b8a357": {
+        "symbol": "DAI",
+        "decimals": 18,
+        "name": "Dai Stablecoin"
+      },
+      "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0": {
+        "symbol": "USDT",
+        "decimals": 6,
+        "name": "Tether USD"
+      },
+      "0x779877a7b0d9e8603169ddbd7836e478b4624789": {
+        "symbol": "LINK",
+        "decimals": 18,
+        "name": "ChainLink Token"
+      },
+      "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984": {
+        "symbol": "UNI",
+        "decimals": 18,
+        "name": "Uniswap"
+      },
+      "0x88541670e55cc00beefd87eb59edd1b7c511ac9a": {
+        "symbol": "AAVE",
+        "decimals": 18,
+        "name": "Aave Token"
+      },
+      "0x29f2d40b0605204364af54ec677bd022da425d03": {
+        "symbol": "WBTC",
+        "decimals": 8,
+        "name": "Wrapped BTC"
+      },
+      "0x08210f9170f89ab7658f0b5e3ff39b0e03c594d4": {
+        "symbol": "EURC",
+        "decimals": 6,
+        "name": "EURC"
+      },
+      "0xcac524bca292aaade2df8a05cc58f0a65b1b3bb9": {
+        "symbol": "PYUSD",
+        "decimals": 6,
+        "name": "PayPal USD"
+      },
+      "0xc4bf5cbdabe595361438f8c6a187bdc330539c60": {
+        "symbol": "GHO",
+        "decimals": 18,
+        "name": "Gho Token"
+      },
+      "0xf805ce4f96e0edd6f0b6cd4be22b34b92373d696": {
+        "symbol": "USDE",
+        "decimals": 18,
+        "name": "USDe"
+      }
+    }
+  },
+  "display": {
+    "formats": {
+      "transfer(address to, uint256 value)": {
+        "intent": "Send tokens",
+        "fields": [
+          {
+            "path": "to",
+            "label": "To",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "value",
+            "label": "Amount",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "@.to" }
+          }
+        ]
+      },
+      "approve(address spender, uint256 amount)": {
+        "intent": "Allow a contract to spend your tokens",
+        "fields": [
+          {
+            "path": "spender",
+            "label": "Spender",
+            "format": "addressName",
+            "params": { "types": ["contract", "eoa"], "sources": ["local"] }
+          },
+          {
+            "path": "amount",
+            "label": "Allowance",
+            "format": "tokenAmount",
+            "params": {
+              "tokenPath": "@.to",
+              "threshold": "$.metadata.constants.maxApprovalThreshold",
+              "message": "Unlimited"
+            }
+          }
+        ]
+      },
+      "transferFrom(address from, address to, uint256 value)": {
+        "intent": "Transfer tokens from account",
+        "fields": [
+          {
+            "path": "from",
+            "label": "From",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "to",
+            "label": "To",
+            "format": "addressName",
+            "params": { "types": ["eoa", "contract"], "sources": ["local"] }
+          },
+          {
+            "path": "value",
+            "label": "Amount",
+            "format": "tokenAmount",
+            "params": { "tokenPath": "@.to" }
+          }
+        ]
+      }
+    }
+  }
+}

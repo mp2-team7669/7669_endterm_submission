@@ -3,6 +3,7 @@
  */
 import { formatUnits } from "../../../chain/balances";
 import { SEPOLIA, TOKEN_LISTS } from "../../../chain/config";
+import { confusable } from "../../../contacts/similarity";
 import type { Issue } from "../../../schemas/harness";
 import { getToken, NATIVE_ETH } from "../../../swap/aggregator";
 import { parseUnits } from "../../../tx/units";
@@ -114,14 +115,11 @@ export function toRaw(value: string, decimals: number): bigint | null {
 }
 
 /**
- * Same rule as chain/safety.ts classifyTransfer's possible_poisoning (looksLike is private there):
- * two different addresses sharing the first 4 and last 4 hex characters. A test keeps them in step.
+ * A different address that could be mistaken for `a`: a 1–2 character slip, or the matching ends an
+ * address-poisoning attacker forges (contacts/similarity.ts). The same rule as chain/safety.ts's
+ * possible_poisoning; a test keeps them in step.
  */
-export function looksLike(a: string, b: string): boolean {
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  return x !== y && x.slice(2, 6) === y.slice(2, 6) && x.slice(-4) === y.slice(-4);
-}
+export const looksLike = confusable;
 
 /** Typical gas units, for the "can you afford it" estimate. The sidecar estimates the exact draft. */
 export const GAS_UNITS = {

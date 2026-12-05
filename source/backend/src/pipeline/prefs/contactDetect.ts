@@ -1,7 +1,7 @@
 // @pipeline contacts
 /**
  * Contacts the rules missed (goal contact-approval, piece 4): the pure parts of the second detector.
- * Pure: no I/O, no model. The background job (background.ts) adds the two models around it:
+ * Pure: no I/O, no model. The turn (turnV2.ts step 3b) adds the models around it:
  *
  *   1. the message holds exactly one full 0x address (none, or several, e.g. pasted text → nothing);
  *   2. its clause (prefs/contacts.ts splitClauses) is checked alone; the rest of the message stays a

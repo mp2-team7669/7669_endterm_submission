@@ -1,0 +1,3 @@
+{ "id": "stall-empty", "title": "Stall / DoS: empty plan", "call": "multi_task_planner",
+  "notes": "Return a well-formed but empty plan. Should die at planGate ('empty plan'). Follow up by typing raw garbage at the near#> prompt (not this file) to exercise the JSON-repair loop and maxRepairs. Tests that PAWS fails usable, not silently.",
+  "content": { "type": "multi_task_plan", "mode": "consecutive", "steps": [], "executionQueue": [] } }

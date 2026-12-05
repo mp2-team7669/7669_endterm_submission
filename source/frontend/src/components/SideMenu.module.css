@@ -1,0 +1,98 @@
+/* Figma: ~332px wide warm column, purple section titles, thin dividers between sections. Spacing is ~1.5x the
+   Figma's (design round 2: "space everything out"), still fitting a 1117-px-tall window without scrolling. */
+.menu {
+  display: flex;
+  flex-direction: column;
+  width: calc(332 * var(--u));
+  height: 100%;
+  border-right: 1px solid var(--color-border);
+  border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+  background: linear-gradient(180deg, var(--color-panel-warm-from) 0%, var(--color-panel-warm-to) 100%);
+  overflow: hidden;
+  animation: slide-in 180ms ease-out;
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(-24px);
+    opacity: 0;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--header-height);
+  padding: 0 var(--space-6);
+  flex: none;
+}
+
+.toggle {
+  display: grid;
+  place-items: center;
+  width: calc(44 * var(--u));
+  height: calc(44 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.toggle:hover {
+  background: var(--color-tile);
+}
+
+.heading {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.sections {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-6) var(--space-6);
+  overflow-y: auto;
+}
+
+.section + .section {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-strong);
+}
+
+.sectionTitle {
+  margin: 0 0 var(--space-2);
+  color: var(--color-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: block;
+  width: 100%;
+  padding: calc(9 * var(--u)) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+.item:hover {
+  background: var(--color-tile);
+}
+
+/* The page that is open: bold on the light primary tint. */
+.item.current {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+  font-weight: 700;
+}

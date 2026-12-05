@@ -1,10 +1,8 @@
 /**
  * Contacts from chat: checking them and, after the user's approval card, saving them
  * (docs/tasks/app-wiring-and-memory.md Phase 2; user decisions 2026-11-24; goal contact-approval).
- * The background preference job (prefs/background.ts) calls checkContacts after its whole-message
- * checks (appGate.ts); the app agent calls saveContact when the user presses Save on a card. The
- * turn only has the contact clauses removed from its text
- * (prefs/clauses.ts), so "save Rahul as 0x…" isn't misread as a swap.
+ * The turn (turnV2.ts step 3b) calls checkContacts; the app agent calls saveContact when the user
+ * presses Save on a card.
  *
  * Why not the classifier: it has no add-contact intent (DECISION(contact-intent)).
  * Only the user's own message is read. Names and addresses never reach a model.

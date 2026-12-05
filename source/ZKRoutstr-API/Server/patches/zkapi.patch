@@ -1,0 +1,1010 @@
+--- a/protocol/rust/crates/zkapi-types/src/wire.rs
++++ b/protocol/rust/crates/zkapi-types/src/wire.rs
+@@ -64,6 +64,57 @@
+ /// `charge_basis` of a ticket that settled at its fixed price.
+ pub const TICKET_CHARGE_BASIS: &str = "ticket";
+ 
++/// Authorization mode of one routstr-confidential session (ZKRoutstr-API).
++pub const ROUTSTR_CONFIDENTIAL_MODE: &str = "routstr_confidential_session";
++
++/// Prompt-free payload of one routstr-confidential session: the proof binds
++/// it, through `authorization_tag`, to the node the client pinned, the signed
++/// offer it accepted and the session's client nonce, and the request's
++/// `client_request_id` must be `nonce_c`. It carries no billing quote: the
++/// node prices in gwei per token, and the connection's requests together
++/// cost at most the proof's bound (ZKRoutstr-API protocol v1).
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(deny_unknown_fields)]
++pub struct RoutstrConfidentialAuthorization {
++    pub mode: String,
++    pub version: u16,
++    /// The node's x-only secp256k1 public key, 64 lowercase hex.
++    pub node_pubkey: String,
++    /// SHA-256 of the node-signed offer signature the client accepted, 64
++    /// lowercase hex.
++    pub offer_sig_hash: String,
++    /// The setup's client nonce, 64 lowercase hex.
++    pub nonce_c: String,
++}
++
++/// `POST /v2/routstr/sessions`: the nullifier is reserved and the node may
++/// serve. No key is issued.
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct RoutstrSessionReservation {
++    /// `reserved`, or `finalized` for an exact retry of a settled session.
++    pub status: String,
++    pub client_request_id: String,
++    pub request_nullifier: Felt252,
++    pub solvency_bound: u128,
++    /// The UNIX time by which an unsettled session is finalized at its
++    /// solvency bound (`worst_case`).
++    pub settlement_deadline: Option<u64>,
++}
++
++/// The node's settlement of one session (the local settle listener only).
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(deny_unknown_fields)]
++pub struct RoutstrSettleRequest {
++    /// The reserved request's payload hash, so a settle names its request.
++    pub payload_hash: Felt252,
++    /// `unissued` (the provider never had the request; the charge must be
++    /// 0), `measured` (usage or a fee, in gwei) or `worst_case` (delivered,
++    /// usage unknown: the bound).
++    pub outcome: String,
++    /// The node's charge in gwei; clamped to the bound (`clamped`).
++    pub charge_gwei: u128,
++}
++
+ /// The terms one ticket buys, from the server's ticket catalog
+ /// (`GET /v2/tickets`). The purchase authorization repeats them exactly, so
+ /// the proof binds the fixed price and the key's allowance and lifetime.
+--- a/crates/zkapi-serverd/src/config.rs
++++ b/crates/zkapi-serverd/src/config.rs
+@@ -44,6 +44,14 @@
+         org_base_url: String,
+         /// Dedicated zkAPI service credential configured by the org.
+         shared_secret: String,
++    },
++    /// ZKRoutstr-API: no key is minted. A reservation tells the local
++    /// routstr-confidential node it may serve; the node settles each session
++    /// on a loopback-only listener with this shared secret.
++    RoutstrConfidential {
++        /// Loopback address of the settle listener.
++        settle_listen: String,
++        settle_secret: String,
+     },
+ }
+ 
+@@ -52,6 +60,7 @@
+         match self {
+             Self::OpenRouter { .. } => "openrouter",
+             Self::OaOrg { .. } => "oa_org",
++            Self::RoutstrConfidential { .. } => "routstr_confidential",
+         }
+     }
+ 
+@@ -65,6 +74,8 @@
+         let endpoint = match self {
+             Self::OpenRouter { api_base, .. } => api_base,
+             Self::OaOrg { org_base_url, .. } => org_base_url,
++            // Sessions are settled by the local node: there is no remote issuer.
++            Self::RoutstrConfidential { .. } => return "routstr-confidential:local".to_string(),
+         }
+         .trim();
+         match reqwest::Url::parse(endpoint) {
+@@ -92,6 +103,11 @@
+                 .debug_struct("OaOrg")
+                 .field("org_base_url", org_base_url)
+                 .field("shared_secret", &"[configured]")
++                .finish(),
++            Self::RoutstrConfidential { settle_listen, .. } => formatter
++                .debug_struct("RoutstrConfidential")
++                .field("settle_listen", settle_listen)
++                .field("settle_secret", &"[configured]")
+                 .finish(),
+         }
+     }
+--- a/crates/zkapi-serverd/src/processor_v2.rs
++++ b/crates/zkapi-serverd/src/processor_v2.rs
+@@ -70,6 +70,11 @@
+ use crate::settlement::{SettlementResult, UsageInfo};
+ use crate::signer::ServerSigner;
+ use crate::successor::{build_signed_successor, check_signable};
++
++// ZKRoutstr-API: routstr-confidential sessions (reserve only; the local node settles).
++#[path = "processor_routstr.rs"]
++mod routstr;
++pub(crate) use routstr::ROUTSTR_SOURCE;
+ 
+ const MAX_REQUEST_AGE_SECONDS: u64 = 300;
+ const MAX_FUTURE_SKEW_SECONDS: u64 = 30;
+@@ -540,6 +545,22 @@
+                         "OA org lease TTL must be a whole number of minutes"
+                     );
+                 }
++                OpenRouterLeaseSourceConfig::RoutstrConfidential {
++                    settle_listen,
++                    settle_secret,
++                } => {
++                    anyhow::ensure!(
++                        settle_secret.len() >= 32,
++                        "the routstr settle secret must be at least 32 characters"
++                    );
++                    let address: std::net::SocketAddr = settle_listen.parse().map_err(|_| {
++                        anyhow::anyhow!("--routstr-settle-listen must be an IP:port")
++                    })?;
++                    anyhow::ensure!(
++                        address.ip().is_loopback(),
++                        "--routstr-settle-listen must be a loopback address"
++                    );
++                }
+             }
+         }
+         // The successor signing path, anchor assertion included, with an
+@@ -560,7 +581,8 @@
+                     OpenRouterProvisioner::new(management_key.clone(), api_base.clone())
+                         .map(Arc::new),
+                 ),
+-                OpenRouterLeaseSourceConfig::OaOrg { .. } => None,
++                OpenRouterLeaseSourceConfig::OaOrg { .. }
++                | OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => None,
+             })
+             .transpose()?;
+         let oa_org = config
+@@ -574,7 +596,8 @@
+                     OaOrgProvisioner::new(org_base_url.clone(), shared_secret.clone())
+                         .map(Arc::new),
+                 ),
+-                OpenRouterLeaseSourceConfig::OpenRouter { .. } => None,
++                OpenRouterLeaseSourceConfig::OpenRouter { .. }
++                | OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => None,
+             })
+             .transpose()?;
+         let indexer_root = if config.indexer_url.is_some() {
+@@ -1223,6 +1246,14 @@
+                 "prompt-private OpenRouter leases are not enabled on this server".to_string(),
+             )
+         })?;
++        if matches!(
++            lease_config.source,
++            OpenRouterLeaseSourceConfig::RoutstrConfidential { .. }
++        ) {
++            return Err(ServerError::InvalidRequest(
++                "this server issues no keys: it serves routstr_confidential_session only".into(),
++            ));
++        }
+         // Validate native integer bounds before reserving a nullifier. An
+         // unrepresentable budget must never strand otherwise unused state.
+         let limit_micro_usd =
+@@ -1362,6 +1393,12 @@
+             .await?;
+         if let Some(existing) = existing.as_ref() {
+             match &lease_config.source {
++                OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => {
++                    // Refused at the top of issue_openrouter_lease.
++                    return Err(ServerError::Internal(
++                        "routstr sessions issue no keys".into(),
++                    ));
++                }
+                 OpenRouterLeaseSourceConfig::OpenRouter { .. } => {
+                     let provisioner = self.openrouter.as_ref().ok_or_else(|| {
+                         ServerError::Internal(
+@@ -1418,6 +1455,12 @@
+         let (api_key, key_hash, openrouter_api_base, expires_at, verification) = match &lease_config
+             .source
+         {
++            OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => {
++                // Refused at the top of issue_openrouter_lease.
++                return Err(ServerError::Internal(
++                    "routstr sessions issue no keys".into(),
++                ));
++            }
+             OpenRouterLeaseSourceConfig::OpenRouter { .. } => {
+                 let provisioner = self.openrouter.as_ref().ok_or_else(|| {
+                     ServerError::Internal("OpenRouter lease provider is unavailable".to_string())
+@@ -2008,6 +2051,8 @@
+                     "OA key activated but never returned; the org offers no revocation, so it lapses at the lease TTL"
+                 );
+             }
++            // A session holds no key.
++            OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => {}
+         }
+     }
+ 
+@@ -2161,7 +2206,10 @@
+                 match self.settlement_deadline(&lease, now) {
+                     Ok(deadline)
+                         if now >= deadline
+-                            && matches!(lease.key_source.as_str(), "openrouter" | "oa_org") =>
++                            && matches!(
++                                lease.key_source.as_str(),
++                                "openrouter" | "oa_org" | ROUTSTR_SOURCE
++                            ) =>
+                     {
+                         self.finalize_lease_fallback(
+                             &lease.client_request_id,
+@@ -2419,6 +2467,8 @@
+                 )),
+             },
+             "oa_org" => self.settle_oa_org_lease(lease).await,
++            // The node settles a session; until its deadline there is nothing to measure.
++            ROUTSTR_SOURCE => Ok(()),
+             // Never force-finalized, so that a rollback stays safe.
+             source => Err(ServerError::Internal(format!(
+                 "unsupported lease key source {source}"
+@@ -2878,6 +2928,8 @@
+         }
+         let source_type = if lease.key_source == "oa_org" {
+             "oa_org_ephemeral_lease_settlement"
++        } else if lease.key_source == ROUTSTR_SOURCE {
++            "routstr_confidential_session_settlement"
+         } else {
+             "openrouter_ephemeral_lease_settlement"
+         };
+@@ -3619,7 +3671,14 @@
+         // actual reservation boundary, while issue_openrouter_lease retains
+         // its serialization lock. A matching existing reservation returned
+         // above and keeps its original quote even after expiration.
+-        let quote = self.lease_authorization(request)?.1;
++        // A routstr session carries no quote: its charge is the node's gwei,
++        // at most the proven bound.
++        let quote = if routstr::is_routstr_session(request) {
++            Self::routstr_authorization(request)?;
++            None
++        } else {
++            Some(self.lease_authorization(request)?.1)
++        };
+         let lease = issuance
+             .map(|issuance| self.issuance_lease_row(request, issuance, current_timestamp()));
+         // A retirement can land while Groth16 verification runs. Recheck and
+@@ -3631,7 +3690,9 @@
+             .map_err(|_| ServerError::Internal("root state lock poisoned".into()))?;
+         let now = current_timestamp();
+         self.admissible_root_locked(&roots, &public.active_root, now)?;
+-        self.native_oracle.assert_fresh(&quote, now)?;
++        if let Some(quote) = quote.as_ref() {
++            self.native_oracle.assert_fresh(quote, now)?;
++        }
+         self.store
+             .reserve_openrouter_lease_with(request, lease.as_ref())?;
+         Ok(None)
+--- /dev/null
++++ b/crates/zkapi-serverd/src/processor_routstr.rs
+@@ -0,0 +1,245 @@
++// @pipeline zkapi-payment
++//! ZKRoutstr-API: one routstr-confidential session per zkAPI request.
++//!
++//! A session request is an ordinary `ApiRequestV2` whose payload is a
++//! [`RoutstrConfidentialAuthorization`] (no billing quote). Reserving it is
++//! the existing verification, nullifier reservation, `request_evidence` and
++//! lease row (`validate_and_reserve_with`); no key is minted, and the lease is
++//! marked delivered at once, because the node may now serve it. The node then
++//! settles it on the loopback settle listener with its charge in gwei; the
++//! successor is signed by the existing `settle_lease` / `sign_successor`
++//! path, clamped to the proof's bound. A session the node never settles is
++//! finalized by the existing sweep at its deadline, at the bound
++//! (`worst_case`).
++
++use super::*;
++use zkapi_types::wire::{
++    RoutstrConfidentialAuthorization, RoutstrSessionReservation, RoutstrSettleRequest,
++    ROUTSTR_CONFIDENTIAL_MODE,
++};
++
++/// The key source label of a session lease (`OpenRouterLeaseSourceConfig::label`).
++pub(crate) const ROUTSTR_SOURCE: &str = "routstr_confidential";
++
++fn hex64(name: &str, value: &str) -> Result<(), ServerError> {
++    if value.len() == 64
++        && value
++            .bytes()
++            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++    {
++        Ok(())
++    } else {
++        Err(ServerError::InvalidRequest(format!(
++            "{name} must be 64 lowercase hex characters"
++        )))
++    }
++}
++
++/// Whether `request` carries a session payload (decided by `mode` alone, so
++/// a malformed session payload is refused as one, never read as a lease).
++pub(crate) fn is_routstr_session(request: &ApiRequestV2) -> bool {
++    serde_json::from_str::<serde_json::Value>(&request.payload)
++        .ok()
++        .and_then(|payload| payload.get("mode").cloned())
++        == Some(serde_json::Value::String(ROUTSTR_CONFIDENTIAL_MODE.into()))
++}
++
++impl RequestProcessor {
++    /// The session terms of `request`, checked for canonical form.
++    pub(crate) fn routstr_authorization(
++        request: &ApiRequestV2,
++    ) -> Result<RoutstrConfidentialAuthorization, ServerError> {
++        let authorization: RoutstrConfidentialAuthorization =
++            serde_json::from_str(&request.payload).map_err(|_| {
++                ServerError::InvalidRequest("invalid routstr_confidential_session payload".into())
++            })?;
++        if authorization.mode != ROUTSTR_CONFIDENTIAL_MODE || authorization.version != 1 {
++            return Err(ServerError::InvalidRequest(
++                "unsupported routstr session mode or version".into(),
++            ));
++        }
++        hex64("node_pubkey", &authorization.node_pubkey)?;
++        hex64("offer_sig_hash", &authorization.offer_sig_hash)?;
++        hex64("nonce_c", &authorization.nonce_c)?;
++        if request.client_request_id != authorization.nonce_c {
++            return Err(ServerError::InvalidRequest(
++                "client_request_id must equal the session's nonce_c".into(),
++            ));
++        }
++        Ok(authorization)
++    }
++
++    fn routstr_lease_config(&self) -> Result<&OpenRouterLeaseConfig, ServerError> {
++        self.config
++            .openrouter_leases
++            .as_ref()
++            .filter(|lease| {
++                matches!(
++                    lease.source,
++                    OpenRouterLeaseSourceConfig::RoutstrConfidential { .. }
++                )
++            })
++            .ok_or_else(|| {
++                ServerError::InvalidRequest(
++                    "routstr_confidential_session is not enabled on this server".into(),
++                )
++            })
++    }
++
++    /// `POST /v2/routstr/sessions` (called by the local node): verify and
++    /// reserve the session's request, then mark it deliverable. A session
++    /// already deliverable is `Replay` (one payment opens one connection); an
++    /// exact retry of one that never became deliverable (a crash between the
++    /// two steps) completes it, and one already settled answers `finalized`.
++    /// Another payload at the same nullifier is `Replay`.
++    pub async fn reserve_routstr_session(
++        &self,
++        request: &ApiRequestV2,
++    ) -> Result<RoutstrSessionReservation, ServerError> {
++        Self::routstr_authorization(request)?;
++        let lease_config = self.routstr_lease_config()?;
++        let client_request_id = &request.client_request_id;
++        let _issue_guard = self.lease_issue_lock.lock().await;
++        let existing = self.store.try_lookup_openrouter_lease(client_request_id)?;
++        if let Some(existing) = existing.as_ref() {
++            if api_request_binding(&existing.api_request)? != api_request_binding(request)? {
++                return Err(ServerError::Replay);
++            }
++        }
++        // `spending_limit_usd` has no meaning without a quote; the row keeps
++        // the bound's gwei there for the operator's dashboard.
++        let issuance = existing.is_none().then_some(IssuanceLease {
++            lease_config,
++            spending_limit_usd: request.public_inputs.solvency_bound as f64,
++            oa_request_id: None,
++            ttl_seconds: None,
++        });
++        let signed = self.validate_and_reserve_with(request, issuance.as_ref())?;
++        let lease = self
++            .store
++            .try_lookup_openrouter_lease(client_request_id)?
++            .ok_or_else(|| ServerError::Internal("the session has no lease row".into()))?;
++        if lease.key_source != ROUTSTR_SOURCE {
++            return Err(ServerError::Replay);
++        }
++        let finalized = signed.is_some() || lease_terminal(&lease.status);
++        if !finalized && lease.status != "provisioning" {
++            return Err(ServerError::Replay);
++        }
++        if !finalized {
++            // From here on the node may serve: a session it never settles is
++            // charged at most the bound, never zero.
++            self.request_unspent(&request.public_inputs.request_nullifier)
++                .await?;
++            self.store.activate_openrouter_lease_from(
++                client_request_id,
++                &format!("routstr:{client_request_id}"),
++                Some(&lease_config.source.identity()),
++            )?;
++            self.store
++                .mark_openrouter_lease_delivered(client_request_id)?;
++        }
++        Ok(RoutstrSessionReservation {
++            status: if finalized { "finalized" } else { "reserved" }.into(),
++            client_request_id: client_request_id.clone(),
++            request_nullifier: request.public_inputs.request_nullifier,
++            solvency_bound: request.public_inputs.solvency_bound,
++            settlement_deadline: if finalized {
++                None
++            } else {
++                lease.settlement_deadline_at
++            },
++        })
++    }
++
++    /// The node's settlement of a session: fix its charge (unless it is
++    /// already fixed) and return the signed successor. Every outcome signs:
++    /// `unissued` at 0, `measured` at the node's charge (`clamped` to the
++    /// bound), `worst_case` at the bound. A retry, or a settle after the
++    /// sweep finalized the session, returns the stored successor unchanged.
++    pub async fn settle_routstr_session(
++        &self,
++        client_request_id: &str,
++        settle: &RoutstrSettleRequest,
++    ) -> Result<RequestResponseV2, ServerError> {
++        let _lease_guard = self.lease_locks.lock(client_request_id).await;
++        let lease = self
++            .store
++            .try_lookup_openrouter_lease(client_request_id)?
++            .filter(|lease| lease.key_source == ROUTSTR_SOURCE)
++            .ok_or_else(|| ServerError::InvalidRequest("unknown routstr session".into()))?;
++        let request = &lease.api_request;
++        if request.payload_hash != settle.payload_hash {
++            return Err(ServerError::Replay);
++        }
++        if !lease_terminal(&lease.status) {
++            let bound = request.public_inputs.solvency_bound;
++            let (charge, basis) = match settle.outcome.as_str() {
++                "unissued" if settle.charge_gwei == 0 => (0, "unissued"),
++                "unissued" => {
++                    return Err(ServerError::InvalidRequest(
++                        "an unissued session is charged 0".into(),
++                    ))
++                }
++                "measured" if settle.charge_gwei > bound => (bound, "clamped"),
++                "measured" => (settle.charge_gwei, "measured"),
++                "worst_case" => (bound, "worst_case"),
++                _ => {
++                    return Err(ServerError::InvalidRequest(
++                        "outcome must be unissued, measured or worst_case".into(),
++                    ))
++                }
++            };
++            let body = serde_json::json!({
++                "type": "routstr_confidential_session_settlement",
++                "charge_basis": basis,
++                "charge_gwei": charge,
++                "reported_charge_gwei": settle.charge_gwei.to_string(),
++            });
++            let review = (basis != "measured" && basis != "unissued").then(|| {
++                Self::review(
++                    &lease,
++                    if basis == "clamped" {
++                        "usage_clamped"
++                    } else {
++                        "node_worst_case"
++                    },
++                    Some(basis),
++                    format!("node reported outcome {}", settle.outcome),
++                    None,
++                    Some(charge),
++                )
++            });
++            let settled = self.settle_lease(
++                &lease,
++                SettlementResult {
++                    status_code: 200,
++                    payload: body.to_string(),
++                    charge_applied: charge,
++                    usage: None,
++                    billing_label: format!("routstr:{basis}"),
++                },
++                basis,
++                0.0,
++                review.as_ref(),
++                None,
++                FinalizeGuard::NotCancelled,
++            )?;
++            if settled.is_none() {
++                return Err(ServerError::Internal(
++                    "the session changed during its settlement; retry".into(),
++                ));
++            }
++        }
++        match self.sign_successor(request).await? {
++            SignOutcome::Signed(response) => Ok(*response),
++            SignOutcome::Deferred { .. } | SignOutcome::ExitedUnsigned => {
++                Err(ServerError::NullifierUsed)
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++#[path = "processor_routstr_tests.rs"]
++mod tests;
+--- /dev/null
++++ b/crates/zkapi-serverd/src/processor_routstr_tests.rs
+@@ -0,0 +1,303 @@
++// @pipeline zkapi-payment
++//! routstr-confidential sessions through the processor, with real Groth16
++//! request proofs and the processor's test chain (no RPC).
++
++use std::sync::Arc;
++
++use zkapi_types::wire::{RoutstrConfidentialAuthorization, RoutstrSettleRequest};
++use zkapi_types::Felt252;
++
++use super::*;
++use crate::config::{OpenRouterLeaseConfig, OpenRouterLeaseSourceConfig, ServerConfig};
++use crate::nullifier_store::NullifierStore;
++use crate::signer::ServerSigner;
++use crate::test_support::{processor_note, setup_directory, PreparedTestRequest, TestNote};
++
++const DEPOSIT: u128 = 1_000_000;
++const CAP: u128 = 100_000;
++
++fn seeds() -> (Felt252, Felt252) {
++    (Felt252::from_u64(31), Felt252::from_u64(32))
++}
++
++fn processor() -> RequestProcessor {
++    RequestProcessor::try_new(
++        ServerConfig {
++            request_charge_cap: CAP,
++            contract_address: Felt252::from_u64(1),
++            native_billing: Some(crate::test_support::native_config()),
++            proof_setup_dir: setup_directory(),
++            openrouter_leases: Some(OpenRouterLeaseConfig {
++                source: OpenRouterLeaseSourceConfig::RoutstrConfidential {
++                    settle_listen: "127.0.0.1:0".into(),
++                    settle_secret: "s".repeat(32),
++                },
++                ttl_seconds: 60,
++                settlement_grace_seconds: 0,
++                settlement_poll_seconds: 1,
++                settlement_deadline_seconds: crate::config::DEFAULT_SETTLEMENT_DEADLINE_SECONDS,
++            }),
++            ..Default::default()
++        },
++        Arc::new(NullifierStore::in_memory().unwrap()),
++        Arc::new(ServerSigner::new(&seeds().0, &seeds().1)),
++        Felt252::ZERO,
++    )
++    .unwrap()
++}
++
++fn nonce(fill: char) -> String {
++    fill.to_string().repeat(64)
++}
++
++fn payload(nonce_c: &str) -> String {
++    serde_json::to_string(&RoutstrConfidentialAuthorization {
++        mode: ROUTSTR_CONFIDENTIAL_MODE.into(),
++        version: 1,
++        node_pubkey: "b".repeat(64),
++        offer_sig_hash: "c".repeat(64),
++        nonce_c: nonce_c.into(),
++    })
++    .unwrap()
++}
++
++fn prepare(note: &TestNote, id: &str, payload: String) -> PreparedTestRequest {
++    note.prepare_request(id, payload, current_timestamp(), CAP)
++}
++
++fn session(note: &TestNote, fill: char) -> PreparedTestRequest {
++    let nonce_c = nonce(fill);
++    prepare(note, &nonce_c, payload(&nonce_c))
++}
++
++fn settle(prepared: &PreparedTestRequest, outcome: &str, charge: u128) -> RoutstrSettleRequest {
++    RoutstrSettleRequest {
++        payload_hash: prepared.request.payload_hash,
++        outcome: outcome.into(),
++        charge_gwei: charge,
++    }
++}
++
++fn setup() -> (RequestProcessor, TestNote) {
++    let processor = processor();
++    let note = processor_note(&processor, seeds(), DEPOSIT);
++    (processor, note)
++}
++
++#[tokio::test]
++async fn a_session_reserves_then_settles_to_a_verified_successor_and_a_second_session_follows() {
++    let (processor, mut note) = setup();
++    let first = session(&note, 'a');
++    let id = first.request.client_request_id.clone();
++    let reserved = processor
++        .reserve_routstr_session(&first.request)
++        .await
++        .unwrap();
++    assert_eq!(reserved.status, "reserved");
++    assert!(reserved.settlement_deadline.is_some());
++    let lease = processor.store.lookup_openrouter_lease(&id).unwrap();
++    assert_eq!(
++        (lease.status.as_str(), lease.delivered),
++        ("active", Some(true))
++    );
++    let response = processor
++        .settle_routstr_session(&id, &settle(&first, "measured", 1_234))
++        .await
++        .unwrap();
++    assert_eq!(response.charge_applied, 1_234);
++    note.complete(&first, &response).unwrap();
++    assert_eq!(note.state.balance, DEPOSIT - 1_234);
++
++    let second = session(&note, 'b');
++    processor
++        .reserve_routstr_session(&second.request)
++        .await
++        .unwrap();
++    let response = processor
++        .settle_routstr_session(
++            &second.request.client_request_id,
++            &settle(&second, "measured", 66),
++        )
++        .await
++        .unwrap();
++    note.complete(&second, &response).unwrap();
++    assert_eq!(note.state.balance, DEPOSIT - 1_300);
++}
++
++#[tokio::test]
++async fn a_replayed_setup_is_refused_and_a_settle_retry_returns_the_stored_successor() {
++    let (processor, note) = setup();
++    let prepared = session(&note, 'a');
++    let id = prepared.request.client_request_id.clone();
++    processor
++        .reserve_routstr_session(&prepared.request)
++        .await
++        .unwrap();
++    // A replayed setup: the session is already deliverable, so a second
++    // connection on the same payment is refused.
++    let error = processor
++        .reserve_routstr_session(&prepared.request)
++        .await
++        .unwrap_err();
++    assert!(matches!(error, ServerError::Replay), "{error:?}");
++    let first = processor
++        .settle_routstr_session(&id, &settle(&prepared, "measured", 500))
++        .await
++        .unwrap();
++    // The node retries its settle (even with another figure): the stored one.
++    let retried = processor
++        .settle_routstr_session(&id, &settle(&prepared, "measured", 900))
++        .await
++        .unwrap();
++    assert_eq!(retried.charge_applied, 500);
++    assert_eq!(retried.next_commitment, first.next_commitment);
++    assert_eq!(retried.next_state_signature, first.next_state_signature);
++    let after = processor
++        .reserve_routstr_session(&prepared.request)
++        .await
++        .unwrap();
++    assert_eq!(after.status, "finalized");
++}
++
++#[tokio::test]
++async fn another_payload_at_the_same_state_is_a_replay() {
++    let (processor, note) = setup();
++    let first = session(&note, 'a');
++    processor
++        .reserve_routstr_session(&first.request)
++        .await
++        .unwrap();
++    let other = session(&note, 'b');
++    let error = processor
++        .reserve_routstr_session(&other.request)
++        .await
++        .unwrap_err();
++    assert!(matches!(error, ServerError::Replay), "{error:?}");
++    // A settle naming another payload than the reserved one is refused too.
++    let error = processor
++        .settle_routstr_session(
++            &first.request.client_request_id,
++            &settle(&other, "measured", 1),
++        )
++        .await
++        .unwrap_err();
++    assert!(matches!(error, ServerError::Replay), "{error:?}");
++}
++
++#[tokio::test]
++async fn an_unissued_session_settles_at_zero_and_never_with_a_charge() {
++    let (processor, mut note) = setup();
++    let prepared = session(&note, 'a');
++    let id = prepared.request.client_request_id.clone();
++    processor
++        .reserve_routstr_session(&prepared.request)
++        .await
++        .unwrap();
++    let error = processor
++        .settle_routstr_session(&id, &settle(&prepared, "unissued", 1))
++        .await
++        .unwrap_err();
++    assert!(matches!(error, ServerError::InvalidRequest(_)), "{error:?}");
++    let response = processor
++        .settle_routstr_session(&id, &settle(&prepared, "unissued", 0))
++        .await
++        .unwrap();
++    assert_eq!(response.charge_applied, 0);
++    assert!(response
++        .response_payload
++        .contains("\"charge_basis\":\"unissued\""));
++    note.complete(&prepared, &response).unwrap();
++    assert_eq!(note.state.balance, DEPOSIT);
++}
++
++#[tokio::test]
++async fn a_charge_above_the_bound_is_clamped_and_worst_case_is_the_bound() {
++    let (processor, mut note) = setup();
++    let prepared = session(&note, 'a');
++    processor
++        .reserve_routstr_session(&prepared.request)
++        .await
++        .unwrap();
++    let response = processor
++        .settle_routstr_session(
++            &prepared.request.client_request_id,
++            &settle(&prepared, "measured", CAP + 1),
++        )
++        .await
++        .unwrap();
++    assert_eq!(response.charge_applied, CAP);
++    assert!(response
++        .response_payload
++        .contains("\"charge_basis\":\"clamped\""));
++    note.complete(&prepared, &response).unwrap();
++
++    let next = session(&note, 'b');
++    processor
++        .reserve_routstr_session(&next.request)
++        .await
++        .unwrap();
++    let response = processor
++        .settle_routstr_session(
++            &next.request.client_request_id,
++            &settle(&next, "worst_case", 7),
++        )
++        .await
++        .unwrap();
++    assert_eq!(response.charge_applied, CAP);
++    assert!(response
++        .response_payload
++        .contains("\"charge_basis\":\"worst_case\""));
++}
++
++#[tokio::test]
++async fn a_session_payload_must_be_canonical_and_bound_to_its_nonce() {
++    let (processor, note) = setup();
++    let refused = |prepared: PreparedTestRequest| {
++        let processor = &processor;
++        async move {
++            let error = processor
++                .reserve_routstr_session(&prepared.request)
++                .await
++                .unwrap_err();
++            assert!(matches!(error, ServerError::InvalidRequest(_)), "{error:?}");
++        }
++    };
++    // client_request_id is not nonce_c.
++    refused(prepare(&note, &nonce('d'), payload(&nonce('a')))).await;
++    // A field protocol v1 removed (cap_class): deny_unknown_fields refuses it.
++    let mut old: serde_json::Value = serde_json::from_str(&payload(&nonce('a'))).unwrap();
++    old["cap_class"] = "z-ai/glm-5.3-flash:512".into();
++    refused(prepare(&note, &nonce('a'), old.to_string())).await;
++    // An unknown field (deny_unknown_fields): never a place for a prompt.
++    let mut extra: serde_json::Value = serde_json::from_str(&payload(&nonce('a'))).unwrap();
++    extra["prompt"] = "hello".into();
++    refused(prepare(&note, &nonce('a'), extra.to_string())).await;
++    // A billing quote is not part of a session.
++    let mut quoted = extra;
++    quoted.as_object_mut().unwrap().remove("prompt");
++    quoted["billing_quote"] = serde_json::json!({});
++    refused(prepare(&note, &nonce('a'), quoted.to_string())).await;
++}
++
++#[tokio::test]
++async fn a_metered_lease_is_refused_by_a_routstr_server() {
++    let (processor, note) = setup();
++    let lease = prepare(
++        &note,
++        "lease-1",
++        crate::test_support::lease_payload(processor.config(), current_timestamp()),
++    );
++    let error = processor
++        .issue_openrouter_lease(&lease.request)
++        .await
++        .err()
++        .unwrap();
++    assert!(matches!(error, ServerError::InvalidRequest(_)), "{error:?}");
++}
++
++#[test]
++fn hex64_refuses_uppercase_and_short_values() {
++    assert!(hex64("x", &"a".repeat(64)).is_ok());
++    assert!(hex64("x", &"A".repeat(64)).is_err());
++    assert!(hex64("x", &"a".repeat(63)).is_err());
++}
+--- a/crates/zkapi-serverd/src/routes.rs
++++ b/crates/zkapi-serverd/src/routes.rs
+@@ -37,7 +37,8 @@
+ 
+ use zkapi_types::wire::{
+     ApiRequestV2, ClearanceRequestV2C, ClearanceResponseV2, CurvePointWire, ErrorResponse,
+-    OpenRouterLeaseStatusResponse, RecoveryResponseV2,
++    OpenRouterLeaseStatusResponse, RecoveryResponseV2, RoutstrSessionReservation,
++    RoutstrSettleRequest,
+ };
+ use zkapi_types::Felt252;
+ 
+@@ -187,6 +188,13 @@
+             Duration::from_secs(lease.settlement_poll_seconds.max(1)),
+         );
+     }
++    if let Some(crate::config::OpenRouterLeaseSourceConfig::RoutstrConfidential {
++        settle_listen,
++        settle_secret,
++    }) = config.openrouter_leases.as_ref().map(|lease| &lease.source)
++    {
++        spawn_routstr_settle_listener(processor.clone(), settle_listen, settle_secret).await?;
++    }
+     let router = create_router(processor);
+     let listener = tokio::net::TcpListener::bind(&config.listen_addr).await?;
+     tracing::info!("Server listening on {}", config.listen_addr);
+@@ -781,6 +789,7 @@
+         .route("/v2/auth", get(handle_auth_check))
+         .route("/v2/billing/quote", get(handle_native_billing_quote))
+         .route("/v2/openrouter/leases", post(handle_openrouter_lease))
++        .route("/v2/routstr/sessions", post(handle_routstr_session))
+         .route("/v2/tickets", get(handle_ticket_catalog))
+         .route(
+             "/v2/openrouter/leases/{client_request_id}",
+@@ -1021,6 +1030,85 @@
+         .await
+         .map(|response| (StatusCode::CREATED, Json(response)))
+         .map_err(|error| error_to_response(&error, &api_request.client_request_id, &processor))
++}
++
++/// POST /v2/routstr/sessions (ZKRoutstr-API): the local node submits a
++/// client's session request; the nullifier is reserved and the node may
++/// serve. The gateway never routes this path.
++async fn handle_routstr_session(
++    State(processor): State<AppState>,
++    Json(api_request): Json<ApiRequestV2>,
++) -> Result<(StatusCode, Json<RoutstrSessionReservation>), ErrorHttpResponse> {
++    processor
++        .reserve_routstr_session(&api_request)
++        .await
++        .map(|reservation| (StatusCode::CREATED, Json(reservation)))
++        .map_err(|error| error_to_response(&error, &api_request.client_request_id, &processor))
++}
++
++/// The header carrying the node's settle secret (never logged).
++const ROUTSTR_SECRET_HEADER: &str = "x-zkapi-node-secret";
++
++/// The settle listener (ZKRoutstr-API): loopback only (checked at startup),
++/// one route, every call authenticated with the node's shared secret.
++async fn spawn_routstr_settle_listener(
++    processor: AppState,
++    listen: &str,
++    secret: &str,
++) -> anyhow::Result<()> {
++    use sha2::{Digest, Sha256};
++    let expected: [u8; 32] = Sha256::digest(secret.as_bytes()).into();
++    let router =
++        Router::new()
++            .route(
++                "/internal/routstr/settle/{client_request_id}",
++                post(handle_routstr_settle),
++            )
++            .layer(middleware::from_fn(
++                move |headers: HeaderMap,
++                      request: axum::extract::Request,
++                      next: middleware::Next| async move {
++                    use subtle::ConstantTimeEq;
++                    let given: [u8; 32] = Sha256::digest(
++                        headers
++                            .get(ROUTSTR_SECRET_HEADER)
++                            .map(|value| value.as_bytes())
++                            .unwrap_or_default(),
++                    )
++                    .into();
++                    if bool::from(given.ct_eq(&expected)) {
++                        next.run(request).await
++                    } else {
++                        StatusCode::UNAUTHORIZED.into_response()
++                    }
++                },
++            ))
++            .layer(DefaultBodyLimit::max(4096))
++            .with_state(processor);
++    let listener = tokio::net::TcpListener::bind(listen).await?;
++    anyhow::ensure!(
++        listener.local_addr()?.ip().is_loopback(),
++        "the routstr settle listener must be loopback only"
++    );
++    tracing::info!("routstr settle listener on {listen}");
++    tokio::spawn(async move {
++        if let Err(error) = axum::serve(listener, router).await {
++            tracing::error!(error = %error, "routstr settle listener stopped");
++        }
++    });
++    Ok(())
++}
++
++async fn handle_routstr_settle(
++    State(processor): State<AppState>,
++    Path(client_request_id): Path<String>,
++    Json(settle): Json<RoutstrSettleRequest>,
++) -> Result<Json<zkapi_types::wire::RequestResponseV2>, ErrorHttpResponse> {
++    processor
++        .settle_routstr_session(&client_request_id, &settle)
++        .await
++        .map(Json)
++        .map_err(|error| error_to_response(&error, &client_request_id, &processor))
+ }
+ 
+ /// The fixed-price ticket tiers this server sells; 404 when it sells none.
+@@ -1215,6 +1303,10 @@
+             }
+             crate::config::OpenRouterLeaseSourceConfig::OaOrg { org_base_url, .. } => {
+                 (Some("oa_org".to_string()), Some(org_base_url.clone()))
++            }
++
++            crate::config::OpenRouterLeaseSourceConfig::RoutstrConfidential { .. } => {
++                (Some("routstr_confidential".to_string()), None)
+             }
+         })
+         .unwrap_or_default();
+--- a/crates/zkapi-cli/src/main.rs
++++ b/crates/zkapi-cli/src/main.rs
+@@ -77,6 +77,11 @@
+         /// OA org base URL used to obtain station-issued, verifier-backed keys.
+         #[arg(long)]
+         oa_org_url: Option<String>,
++        /// ZKRoutstr-API: serve routstr_confidential_session reservations (no
++        /// key is minted) and listen on this loopback address for the local
++        /// node's settlements, authenticated with ZKAPI_ROUTSTR_SETTLE_SECRET.
++        #[arg(long)]
++        routstr_settle_listen: Option<String>,
+         /// Validity of each prompt-private runtime key.
+         #[arg(long, default_value_t = 300)]
+         openrouter_lease_ttl_seconds: u64,
+@@ -417,6 +422,7 @@
+             openrouter_api_base,
+             openrouter_management_key,
+             oa_org_url,
++            routstr_settle_listen,
+             openrouter_lease_ttl_seconds,
+             openrouter_settlement_grace_seconds,
+             openrouter_settlement_poll_seconds,
+@@ -453,7 +459,32 @@
+             );
+             let oa_org_shared_secret =
+                 resolve_secret(None, std::env::var("ZKAPI_OA_ORG_SHARED_SECRET").ok());
++            // ZKRoutstr-API: the routstr-confidential source replaces key issuance.
++            let routstr_settle_secret =
++                resolve_secret(None, std::env::var("ZKAPI_ROUTSTR_SETTLE_SECRET").ok());
++            let routstr_source = match (routstr_settle_listen, routstr_settle_secret) {
++                (Some(settle_listen), Some(settle_secret)) => {
++                    anyhow::ensure!(
++                        openrouter_management_key.is_none()
++                            && oa_org_url.is_none()
++                            && oa_org_shared_secret.is_none(),
++                        "--routstr-settle-listen replaces OpenRouter and OA org issuance; configure only one"
++                    );
++                    Some(OpenRouterLeaseSourceConfig::RoutstrConfidential {
++                        settle_listen,
++                        settle_secret,
++                    })
++                }
++                (Some(_), None) => {
++                    anyhow::bail!("--routstr-settle-listen requires ZKAPI_ROUTSTR_SETTLE_SECRET")
++                }
++                (None, Some(_)) => {
++                    anyhow::bail!("ZKAPI_ROUTSTR_SETTLE_SECRET requires --routstr-settle-listen")
++                }
++                (None, None) => None,
++            };
+             let lease_source = match (openrouter_management_key, oa_org_url, oa_org_shared_secret) {
++                (None, None, None) if routstr_source.is_some() => routstr_source,
+                 (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+                     anyhow::bail!(
+                         "configure either direct OpenRouter management or OA org key issuance, not both"

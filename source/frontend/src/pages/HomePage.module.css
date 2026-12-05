@@ -1,0 +1,15 @@
+/* Figma: 1728px frame, left column 662px, 16px gutter. Page frame lives in components/MainLayout. */
+.main {
+  grid-template-columns: minmax(calc(420 * var(--u)), 662fr) minmax(0, 1002fr);
+}
+
+/* Menu open: maintain the exact same ratio between wallet and agent */
+:global([data-menu-open="true"]) .main {
+  grid-template-columns: minmax(calc(320 * var(--u)), 662fr) minmax(0, 1002fr);
+}
+
+/* Accounts & wallets: 60 : 40, like the other side-menu screens (pages/MenuScreen.module.css). */
+.main.accounts,
+:global([data-menu-open="true"]) .main.accounts {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}

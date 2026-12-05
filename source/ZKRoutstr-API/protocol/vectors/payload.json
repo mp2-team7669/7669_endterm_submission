@@ -1,0 +1,93 @@
+{
+  "protocol": 1,
+  "node_pubkey": "abababababababababababababababababababababababababababababababab",
+  "offer_sig": "an-offer-signature",
+  "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "source": "zkapi_payment.ZkApiBackend._parse (serverd additionally refuses unknown fields)",
+  "cases": [
+    {
+      "name": "accepted",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 1,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "accepted"
+    },
+    {
+      "name": "another node key",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 1,
+        "node_pubkey": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "refused 400"
+    },
+    {
+      "name": "another offer",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 1,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "refused 400"
+    },
+    {
+      "name": "another nonce",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 1,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "refused 400"
+    },
+    {
+      "name": "client_request_id is not nonce_c",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 1,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "verdict": "refused 400"
+    },
+    {
+      "name": "another mode",
+      "payload": {
+        "mode": "openrouter_ephemeral_lease",
+        "version": 1,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "refused 400"
+    },
+    {
+      "name": "another version",
+      "payload": {
+        "mode": "routstr_confidential_session",
+        "version": 2,
+        "node_pubkey": "abababababababababababababababababababababababababababababababab",
+        "offer_sig_hash": "3042c928f9cff38e2b6a6ac76e8832647e1b8348a4c027cd50a1e8e1beb75533",
+        "nonce_c": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "client_request_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "verdict": "refused 400"
+    }
+  ]
+}

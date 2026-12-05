@@ -1,0 +1,387 @@
+/* The inside of a Mittens reply: text, choices, notices and the small print under it. */
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.richBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.txLink {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-family: var(--font-mono, monospace);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.txTableWrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.txTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.txTable th,
+.txTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border-strong);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.txTable th {
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.reminder {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border-strong);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* The app's fixed lines under a reply: a saved setting, a contact saved from chat. */
+.appNote {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  white-space: pre-wrap;
+}
+
+/* A schedule from chat, once the PIN approved it: ✓ Scheduled. */
+.scheduled {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-weight: 600;
+  color: var(--color-positive);
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.option {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: max(40px, calc(44 * var(--u)));
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  white-space: normal;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.option:hover:not(:disabled) {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.option:disabled {
+  opacity: 0.5;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.noticeIcon {
+  flex: none;
+  margin-top: 0.2em;
+}
+
+[data-tone="blocked"] .noticeIcon {
+  color: var(--color-negative);
+}
+
+[data-tone="error"] .noticeIcon {
+  color: var(--color-accent-orange);
+}
+
+.link {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:disabled {
+  opacity: 0.5;
+}
+
+.extras {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.warnings li > :first-child {
+  flex: none;
+  margin-top: 0.25em;
+  color: var(--color-accent-orange);
+}
+
+.meta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-subtle);
+}
+
+.batchSummary {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle, rgba(0, 0, 0, 0.04));
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.batchList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.batchItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.batchLabel {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.sent {
+  font-size: var(--text-xs);
+  color: var(--color-text-subtle);
+}
+
+.sent summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.sentList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sentRole {
+  display: block;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.sentText {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  max-height: calc(220 * var(--u));
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.scheduleActionCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.scheduleActionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.scheduleActionTitle {
+  margin: 0;
+  color: var(--color-heading);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.scheduleActionBadge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.scheduleActionMeta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.scheduleActionMeta dt {
+  color: var(--color-text-muted);
+}
+
+.scheduleActionMeta dd {
+  margin: 0;
+  color: var(--color-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.scheduleActionError {
+  margin: 0;
+  color: var(--color-negative);
+  font-size: var(--text-sm);
+}
+
+.scheduleActionFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.scheduleActionCancel,
+.scheduleActionConfirm,
+.scheduleActionDanger {
+  height: max(32px, calc(36 * var(--u)));
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scheduleActionCancel {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.scheduleActionConfirm {
+  border: 0;
+  background: var(--color-primary);
+  color: var(--color-on-primary, #fff);
+}
+
+.scheduleActionDanger {
+  border: 0;
+  background: var(--color-negative);
+  color: #fff;
+}
+
+.scheduleActionCancel:disabled,
+.scheduleActionConfirm:disabled,
+.scheduleActionDanger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.scheduleCandidateList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.scheduleCandidateBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.scheduleCandidateBtn[data-selected="true"] {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface-raised));
+}
+
+.scheduleCandidateName {
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.scheduleCandidateMeta {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

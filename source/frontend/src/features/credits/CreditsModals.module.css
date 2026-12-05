@@ -1,0 +1,211 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(14 * var(--u));
+}
+
+.lead {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  line-height: 1.45;
+}
+
+.tiers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(10 * var(--u));
+}
+
+.tier {
+  text-align: left;
+  padding: calc(12 * var(--u));
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+/* A light card that turns blue on hover, every line switching to the on-blue colour. */
+.tier:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.tier:hover:not(:disabled) :is(.tierName, .tierEth, .tierUsd, .tierCredits, .tierSub) {
+  color: var(--color-on-primary);
+}
+
+.tier:hover:not(:disabled) .badge {
+  background: var(--color-on-primary);
+  color: var(--color-primary);
+}
+
+.tier:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.tierSelected {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.tierTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6 * var(--u));
+}
+
+.tierName {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.badge {
+  padding: calc(2 * var(--u)) calc(6 * var(--u));
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: calc(10 * var(--u));
+  font-weight: 600;
+}
+
+.tierEth {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--color-heading);
+}
+
+.tierUsd {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.tierCredits {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.tierSub {
+  font-size: calc(11 * var(--u));
+  color: var(--color-text-muted);
+}
+
+.boxRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  padding: calc(10 * var(--u)) calc(12 * var(--u));
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+}
+
+.customInputWrap {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  padding: calc(5 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  border: 1px solid var(--color-border);
+}
+
+.customInput {
+  width: calc(110 * var(--u));
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  outline: none;
+}
+
+.payRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.pillInfo {
+  padding: calc(5 * var(--u)) calc(10 * var(--u));
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+
+
+
+
+
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(10 * var(--u));
+  margin-top: calc(4 * var(--u));
+}
+
+.cancelBtn {
+  padding: calc(9 * var(--u)) calc(16 * var(--u));
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cancelBtn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.primaryBtn {
+  padding: calc(9 * var(--u)) calc(18 * var(--u));
+  border-radius: var(--radius-md);
+  border: none;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primaryBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.error {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-negative);
+}
+
+@media (max-width: 640px) {
+  .tiers {
+    grid-template-columns: 1fr;
+  }
+}

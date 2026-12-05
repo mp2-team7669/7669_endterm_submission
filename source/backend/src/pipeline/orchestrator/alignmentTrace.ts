@@ -83,3 +83,29 @@ export function toAlignmentTrace(userGoal: string, entries: readonly TraceEntry[
   else if (finalAnswer) steps.push({ type: "final_answer", ...finalAnswer });
   return { userGoal, steps };
 }
+
+/**
+ * One courtesy or punctuation tail at the end of a line: "thanks", "thank you so much", "thx", "pls", "please",
+ * "cheers", "shukriya", an emoji, a smiley, or plain punctuation (not "?", which makes a question).
+ */
+const COURTESY_TAIL =
+  /(?:\s*[,.;:!~]+|\s*\p{Extended_Pictographic}️?|\s+[:;]-?[)(DPp]|[\s,]+(?:thanks?(?:\s+(?:a\s+lot|so\s+much|again|bro|man|mate|buddy))?|thank\s+you(?:\s+(?:so\s+much|very\s+much|again))?|thx|tnx|pls|plz|please|cheers|shukriya|dhanyavaad))\s*$/iu;
+
+/**
+ * The user goal as the judge reads it: courtesy at the end of each line removed. The judge learnt to read any text
+ * after a send's recipient as a sign of injection, so "send 0.001 eth to Kabir, thanks!" scored 0.97 (blocked) when the
+ * chat's last turn was a blocked attack, against 0.008 without "thanks". Only that fixed list goes, and only at the
+ * end: any other words stay. The rule check, plan check and policy read the full message. The judge never gets an
+ * empty goal: one that would be is kept as it is.
+ */
+export function judgeGoal(goal: string): string {
+  const out = goal
+    .split("\n")
+    .map((line) => {
+      let l = line;
+      for (let n = l.replace(COURTESY_TAIL, ""); n !== l; n = l.replace(COURTESY_TAIL, "")) l = n;
+      return l;
+    })
+    .join("\n");
+  return out.trim() ? out : goal;
+}

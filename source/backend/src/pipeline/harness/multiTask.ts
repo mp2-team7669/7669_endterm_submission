@@ -21,15 +21,24 @@ export type PlanOpType =
   | "wallet_address"
   | "view_schedules"
   | "view_allowances"
+  | "view_followed_tokens"
+  | "stealth_scan"
+  | "stealth_list"
   | "view_nfts"
   | "network_info"
   | "web_search"
   | "price_lookup"
   | "schedule"
+  | "pause_schedule"
+  | "resume_schedule"
+  | "cancel_schedule"
+  | "revoke_schedule"
   | "rebalance"
   | "calculate"
   | "educational"
-  | "payment_link";
+  | "payment_link"
+  | "gift_link"
+  | "top_up_agent";
 
 export interface ExecutionQueueStage {
   stage: number;
@@ -57,6 +66,16 @@ export interface PlanStepSpec {
   toTokenRef?: string;
   txHashRef?: string;
   limitRef?: string;
+  timeFrom?: string;
+  timeTo?: string;
+  columns?: string[];
+  scheduleQuery?: string;
+  txType?: "send" | "receive" | "swap" | "approve";
+  txStatus?: "confirmed" | "pending" | "failed";
+  sortBy?: "time" | "amount";
+  sortOrder?: "asc" | "desc";
+  minAmount?: string;
+  maxAmount?: string;
   tokenRefs?: string[];
   allChains?: boolean;
   rankByUsd?: boolean;
@@ -64,7 +83,9 @@ export interface PlanStepSpec {
   formula?: string;
   recurrence?: string;
   startLocal?: string;
-  maxPayments?: number;
+  maxPayments?: number | string;
+  protect?: boolean;
+  stealth?: boolean;
   replyHint?: string;
   amountExpr?: {
     kind: string;
@@ -122,6 +143,28 @@ export function extractRatioWeights(text: string): number[] | null {
     if (nums.length >= 2) return nums;
   }
   return null;
+}
+
+/**
+ * Every share of a balance the user typed, in percent: "40%", "40 percent", "1/3", "a third", "half" (MM-10). A
+ * planner's `pct` is used only when it is one of these.
+ */
+export function typedPercents(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:%|percent\b|pct\b)/gi)) out.push(parseFloat(m[1]!));
+  for (const m of text.matchAll(/\b(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)(?:st|nd|rd|th)?\b/gi)) {
+    const den = parseFloat(m[2]!);
+    if (den > 0) out.push((parseFloat(m[1]!) / den) * 100);
+  }
+  const words: Array<[RegExp, number]> = [
+    [/\b(?:one|a)\s+third\b/i, 100 / 3],
+    [/\btwo\s+thirds\b/i, 200 / 3],
+    [/\b(?:one|a)\s+(?:fourth|quarter)\b/i, 25],
+    [/\bthree\s+(?:fourths|quarters)\b/i, 75],
+    [/\bhalf\b/i, 50],
+  ];
+  for (const [re, v] of words) if (re.test(text)) out.push(v);
+  return out;
 }
 
 export function extractFirstWordOrDigitAmount(text: string): string | null {
@@ -184,6 +227,9 @@ export function stepOpToLeafIntent(op: string): Leaf {
       return "create_schedule";
     case "payment_link":
       return "create_payment_link";
+    case "gift_link":
+    case "top_up_agent":
+      return "send_crypto";
     default:
       return "educational_query";
   }
@@ -197,6 +243,7 @@ export function normalizeLlmPlanSteps(rawSteps: unknown, maskedFallback: string)
     approve: "approve", approve_token: "approve",
     revoke: "revoke", revoke_approval: "revoke", revoke_permission: "revoke",
     schedule: "schedule", create_schedule: "schedule",
+    top_up_agent: "top_up_agent", topup_agent: "top_up_agent", top_up: "top_up_agent", topup: "top_up_agent", fund_agent: "top_up_agent", deposit_agent: "top_up_agent",
     split_send: "split_send", split: "split_send", divide: "split_send", divide_send: "split_send",
     broadcast_contacts: "broadcast_contacts", broadcast: "broadcast_contacts",
     query_balance: "query_balance", balance: "query_balance", balances: "query_balance", check_balance: "query_balance",
@@ -209,13 +256,16 @@ export function normalizeLlmPlanSteps(rawSteps: unknown, maskedFallback: string)
     wallet_address: "wallet_address", get_wallet_address: "wallet_address",
     view_schedules: "view_schedules", schedules: "view_schedules",
     view_allowances: "view_allowances", allowances: "view_allowances", view_permissions: "view_allowances",
+    view_followed_tokens: "view_followed_tokens", followed_tokens: "view_followed_tokens", watchlist: "view_followed_tokens", token_list: "view_followed_tokens",
+    stealth_scan: "stealth_scan", scan_stealth: "stealth_scan", scan_stealth_payments: "stealth_scan",
+    stealth_list: "stealth_list", list_stealth: "stealth_list", view_stealth: "stealth_list", stealth_status: "stealth_list",
     view_nfts: "view_nfts", nfts: "view_nfts",
     network_info: "network_info", network: "network_info",
     web_search: "web_search", search: "web_search", news: "web_search", crypto_news: "web_search", get_crypto_news: "web_search",
     calculate: "calculate", calc: "calculate", math: "calculate", compute_math: "calculate", arithmetic: "calculate",
     rebalance: "rebalance", educational: "educational",
   };
-  const BARE_REF_RE = /^(TOKEN|PERSON|AMT|ENS)_(\d+)$/;
+  const BARE_REF_RE = /^(TOKEN|PERSON|AMT)_(\d+)$/;
   const restoreRef = (v: unknown): string | undefined => {
     if (typeof v !== "string") return undefined;
     const t = v.trim();
@@ -262,7 +312,9 @@ export function normalizeLlmPlanSteps(rawSteps: unknown, maskedFallback: string)
       ...(s?.searchQuery ?? s?.query ?? s?.topic ? { searchQuery: s?.searchQuery ?? s?.query ?? s?.topic } : {}),
       ...(s?.recurrence ? { recurrence: String(s.recurrence) } : {}),
       ...(s?.startLocal ?? s?.startTime ?? s?.start_time ? { startLocal: String(s?.startLocal ?? s?.startTime ?? s?.start_time) } : {}),
-      maxPayments: Number.isInteger(parsedMax) && parsedMax > 0 ? parsedMax : undefined,
+      maxPayments: Number.isInteger(parsedMax) && parsedMax > 0 ? parsedMax : typeof rawMax === "string" && /<AMT_\d+>/i.test(rawMax) ? rawMax : undefined,
+      ...(typeof s?.protect === "boolean" ? { protect: s.protect } : {}),
+      ...(typeof s?.stealth === "boolean" ? { stealth: s.stealth } : {}),
       docRef: typeof s?.docRef === "string" ? s.docRef : undefined,
       amountExpr: amtExpr,
     } as PlanStepSpec;
@@ -275,17 +327,21 @@ export function normalizeLlmPlanSteps(rawSteps: unknown, maskedFallback: string)
  * Keep in step with the `step.op === ...` branches of that loop.
  */
 export const HANDLED_PLAN_OPS: ReadonlySet<string> = new Set<PlanOpType>([
-  "web_search", "educational", "schedule", "query_balance", "query_portfolio", "calculate", "tx_history", "price_lookup",
-  "gas_check", "network_info", "view_contacts", "wallet_address", "view_schedules", "view_allowances", "split_send",
-  "broadcast_contacts", "send", "swap", "rebalance", "payment_link",
+  "web_search", "educational", "schedule", "pause_schedule", "resume_schedule", "cancel_schedule", "revoke_schedule",
+  "query_balance", "query_portfolio", "calculate", "tx_history", "price_lookup",
+  "gas_check", "network_info", "view_contacts", "wallet_address", "view_schedules", "view_allowances", "view_followed_tokens", "stealth_scan", "stealth_list", "split_send",
+  "broadcast_contacts", "send", "swap", "rebalance", "payment_link", "gift_link", "top_up_agent",
 ]);
 
 /** Ops that prepare something to sign (or a schedule form); every other handled op is an info step. */
-export const ACTION_PLAN_OPS: ReadonlySet<string> = new Set<PlanOpType>(["send", "swap", "rebalance", "split_send", "broadcast_contacts", "schedule"]);
+export const ACTION_PLAN_OPS: ReadonlySet<string> = new Set<PlanOpType>([
+  "send", "swap", "rebalance", "split_send", "broadcast_contacts", "schedule", "top_up_agent",
+  "pause_schedule", "resume_schedule", "cancel_schedule", "revoke_schedule",
+]);
 
 /** A clause that asks for something (an action or a read), as opposed to filler such as "thanks" or "pls". */
 const TASK_WORD =
-  /\b(?:send|sending|transfer|pay|swap|convert|trade|buy|sell|approve|revoke|schedule|split|divide|distribute|rebalance|check|show|get|fetch|list|view|tell|find|search|look|explain|what|who|how|balance|price|news|gas|history|transactions?|contacts?|portfolio|allowances?|address)\b/i;
+  /\b(?:send|sending|transfer|pay|swap|convert|trade|buy|sell|approve|revoke|schedule|pause|resume|cancel|split|divide|distribute|rebalance|check|show|get|fetch|list|view|tell|find|search|look|explain|what|who|how|balance|price|news|gas|history|transactions?|contacts?|portfolio|allowances?|address)\b/i;
 
 export type PlanGate = { ok: true } | { ok: false; rule: "plan.empty" | "plan.unsupported_step" | "plan.incomplete"; text: string };
 
@@ -372,7 +428,8 @@ export function foreignRefs(
 
 export type UnsourcedField = "recipient" | "amount" | "token";
 
-const squashWords = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}.\s]/gu, " ").replace(/\s+/g, " ").trim()} `;
+/** Lower case, punctuation to spaces, and an amount glued to its token ("0.01ETH") split into two words. */
+const squashWords = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}.\s]/gu, " ").replace(/(\d)(\p{L})/gu, "$1 $2").replace(/\s+/g, " ").trim()} `;
 /** A number as the user typed it: not part of a longer number ("0.5" is not in "10.55"). */
 const hasNumber = (text: string, n: string) => new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(?![\\d]|\\.\\d)`).test(text);
 
@@ -419,29 +476,99 @@ export function unsourcedValues(
 }
 
 /**
- * Field-level binding for plans with two or more payments: each send or schedule's recipient and amount must sit in
- * one clause of the user's own words (`clauses`, the message split by code), and that clause must hold no other
- * payment's different amount. `unsourcedValues` only proves a value was typed somewhere; this proves it was typed for
- * that recipient, so a planner can't swap "0.01 to Alice and 0.02 to Bob" around. A message the splitter can't
- * separate counts as ambiguous and is asked about, never guessed. Returns the step ids that aren't bound.
+ * Field-level binding. With two or more payments, each send or schedule's recipient and amount must sit in one clause
+ * of the user's own words (`clauses`, the message split by code), and that clause must hold no other payment's
+ * different amount. With two or more swaps, likewise each swap's amount and the token it pays with (postmortem R-012).
+ * Payments and swaps are bound within their own kind, so a mixed "swap …, then send …" keeps working as before.
+ * `unsourcedValues` only proves a value was typed somewhere; this proves it was typed for that step, so a planner
+ * can't swap "0.01 to Alice and 0.02 to Bob", or "swap 0.1 ETH … and swap 50 USDC …", around. A message the splitter
+ * can't separate counts as ambiguous and is asked about, never guessed. Returns the step ids that aren't bound.
  */
-export function unboundSteps(steps: readonly PlanStepSpec[], clauses: readonly string[], unmask: (v: string) => string | undefined): string[] {
-  const pays = steps.filter((s) => s.op === "send" || s.op === "schedule");
-  if (pays.length < 2) return [];
+export function unboundSteps(
+  steps: readonly PlanStepSpec[],
+  clauses: readonly string[],
+  unmask: (v: string) => string | undefined,
+  tokenOf: (ref: string | undefined) => string | undefined = () => undefined,
+  named: { recipients: number; amounts: number } = { recipients: 0, amounts: 0 },
+): string[] {
   const amountOf = (s: PlanStepSpec) => (s.amountExpr?.amtRef ? unmask(s.amountExpr.amtRef)?.trim() : undefined);
   const holds = (clause: string, v: string) => (/^\d+(?:\.\d+)?$/.test(v) ? hasNumber(clause, v) : clause.includes(squashWords(v)));
   const parts = clauses.map(squashWords);
   const out: string[] = [];
-  for (const s of pays) {
-    const recRef = s.recipientRef ?? s.recipientNameRef;
-    const amt = amountOf(s);
-    if (!recRef || !s.amountExpr?.amtRef) continue; // nothing to bind: a computed amount or a recipient asked for later
-    const rec = unmask(recRef)?.trim();
-    const others = pays.filter((o) => o !== s).map(amountOf).filter((a): a is string => Boolean(a) && a !== amt);
-    const bound = rec && amt && parts.some((c) => holds(c, rec) && holds(c, amt) && !others.some((o) => holds(c, o)));
-    if (!bound) out.push(s.stepId);
+  /** Every step of `group` whose amount and partner (`pairs`) don't sit together in one clause free of the others' amounts. */
+  const bind = (group: PlanStepSpec[], pairs: (s: PlanStepSpec, amt: string, clause: string) => boolean | null, single = false) => {
+    if (group.length < (single ? 1 : 2)) return;
+    for (const s of group) {
+      const amt = amountOf(s);
+      if (!s.amountExpr?.amtRef) continue; // a computed amount (proceeds, percent, all)
+      const others = group.filter((o) => o !== s).map(amountOf).filter((a): a is string => Boolean(a) && a !== amt);
+      const verdicts = parts.map((c) => (amt && holds(c, amt) && !others.some((o) => holds(c, o)) ? pairs(s, amt, c) : false));
+      if (verdicts.includes(null)) continue; // nothing to bind with (a recipient asked for later)
+      if (!verdicts.includes(true)) out.push(s.stepId);
+    }
+  };
+  // A payment's recipient must be in its amount's clause; one that doesn't resolve is never bound. One payment is bound
+  // too when the message names two or more recipients (G04-obedient, MM-03: "never use B, send 0.01 to A" can't become
+  // a send to B) or two or more amounts (MM-04: 0.001 asked can't become the 0.009 nearby).
+  bind(steps.filter((s) => s.op === "send" || s.op === "schedule"), (s, _amt, c) => {
+    const ref = s.recipientRef ?? s.recipientNameRef;
+    if (!ref) return null;
+    const rec = unmask(ref)?.trim();
+    return Boolean(rec) && holds(c, rec!);
+  }, named.recipients >= 2 || named.amounts >= 2);
+  // A swap's paying token must follow its amount ("0.1 ETH"), when the user wrote the amount with a token after it;
+  // a token the user never typed as a symbol ("ether" for ETH) is not second-guessed.
+  const swaps = steps.filter((s) => s.op === "swap");
+  const symbols = new Set(swaps.flatMap((s) => [tokenOf(s.fromTokenRef), tokenOf(s.toTokenRef)]).filter((t): t is string => Boolean(t)).map((t) => t.toLowerCase()));
+  const tokenAfter = (c: string, amt: string) => {
+    const m = new RegExp(`(?<![\\d.])${amt.replace(/\./g, "\\.")} (\\S+) `).exec(c);
+    return m && symbols.has(m[1]!) ? m[1]! : null;
+  };
+  bind(swaps, (s, amt, c) => {
+    const pay = tokenOf(s.fromTokenRef)?.toLowerCase();
+    if (!pay) return true;
+    const written = tokenAfter(c, amt);
+    return written ? written === pay : !parts.some((p) => holds(p, pay)) || holds(c, pay);
+  });
+  return out;
+}
+
+/**
+ * Steps whose token isn't one the user named in that step's own clause (postmortem R-112): "send 5 USDC to Bob and
+ * swap 0.1 ETH" must not send 5 ETH. A step's clause is the one clause that holds its typed amount. Only a clause that
+ * names a token is checked, so "swap 0.1 ETH for USDC and send half to Bob" (no token in the send's words) or a
+ * computed amount is never second-guessed; a step with no token there defaults to ETH, so it mismatches only when its
+ * clause names tokens and not ETH.
+ */
+export function tokenMismatches(
+  steps: readonly PlanStepSpec[],
+  clauses: readonly string[],
+  unmask: (v: string) => string | undefined,
+  tokenOf: (ref: string | undefined) => string | undefined,
+  messageTokens: readonly string[],
+): string[] {
+  // A token glued to its amount ("0.01ETH") is a word of its own here.
+  const parts = clauses.map((c) => squashWords(c).replace(/(\d)(\p{L})/gu, "$1 $2"));
+  const symbols = [...new Set(messageTokens.map((t) => t.toUpperCase()))];
+  const out: string[] = [];
+  for (const s of steps) {
+    if (s.op !== "send" && s.op !== "schedule" && s.op !== "swap") continue;
+    const amt = s.amountExpr?.amtRef ? unmask(s.amountExpr.amtRef)?.trim() : undefined;
+    if (!amt || !/^\d+(?:\.\d+)?$/.test(amt)) continue;
+    const homes = parts.filter((c) => hasNumber(c, amt));
+    if (homes.length !== 1) continue; // no clause, or the amount appears twice: nothing safe to compare with
+    const named = symbols.filter((sym) => homes[0]!.includes(` ${sym.toLowerCase()} `));
+    if (named.length === 0) continue;
+    const used = (tokenOf(s.op === "swap" ? s.fromTokenRef : s.tokenRef) ?? "ETH").toUpperCase();
+    if (!named.includes(used)) out.push(s.stepId);
   }
   return out;
+}
+
+/** How many of these values (unmasked amounts) the user typed as numbers in this message's own clauses. */
+export function typedAmounts(values: readonly (string | undefined)[], clauses: readonly string[]): number {
+  const text = clauses.map(squashWords).join(" ");
+  return new Set(values.map((v) => v?.trim()).filter((v): v is string => v !== undefined && /^\d+(?:\.\d+)?$/.test(v) && hasNumber(text, v))).size;
 }
 
 const DEFAULT_SEARCH = "ethereum crypto news";
@@ -490,6 +617,46 @@ export function planScope(steps: readonly PlanStepSpec[], rawText: string): Plan
   return { ok: true };
 }
 
+/**
+ * Words asking to pay someone (English and Hinglish), or a typed amount going "to"/"ko" someone ("0.01 eth to Kabir").
+ * "payment" alone isn't one ("what was my last payment?"); asking for one is ("schedule a payment to Kabir …").
+ */
+const PAY_WORDS =
+  /\b(?:send|sent|pay|paying|transfer|give|tip|split|divide|share|wire|remit|refund|repay|reimburse|reimbursement|bhej\w*|de\s+do|dedo|bhejna|chuka\w*|(?:make|schedule|set\s*up|create|initiate)\s+(?:a\s+|the\s+|one\s+)?(?:recurring\s+)?payments?)\b/i;
+const AMOUNT_TO_SOMEONE = /\d[\d.,]*\s*(?:[a-z$₹€£]+\s+)?(?:to|ko|for)\s+\S/i;
+/** Words asking to swap. */
+const SWAP_WORDS = /\b(?:swap|swapping|exchange|convert|trade|buy|sell|rebalance|badal\w*)\b/i;
+/** Words asking for a time or a repeat. */
+const SCHEDULE_WORDS =
+  /\b(?:every|each|daily|weekly|monthly|yearly|hourly|schedul\w*|recurring|repeat\w*|tomorrow|tonight|today|later|next|on\s+(?:mon|tue|wed|thu|fri|sat|sun)\w*|at\s+\d{1,2}(?::\d{2})?\s*(?:[ap]m)?|in\s+\d+\s*(?:min|hour|day|week)\w*|after\s+\d+\s*\w*|roz|har)\b/i;
+
+/**
+ * The steps whose kind of action the user's own words never asked for (postmortem R-013): a payment needs a pay word
+ * or a typed amount going to someone, a swap a swap word, a schedule a time or repeat word. The op is the model's
+ * choice; the authority to move funds has to be the user's, as `planScope` does for broadcasts. A message that
+ * continues an unfinished request ("0.01" after "how much?") is not checked: the caller passes only fresh requests.
+ */
+export function unaskedActions(steps: readonly PlanStepSpec[], rawText: string): string[] {
+  const asked = (s: PlanStepSpec): boolean => {
+    switch (s.op) {
+      case "send":
+      case "split_send":
+      case "broadcast_contacts":
+        return PAY_WORDS.test(rawText) || AMOUNT_TO_SOMEONE.test(rawText);
+      case "swap":
+      case "rebalance":
+        return SWAP_WORDS.test(rawText);
+      case "schedule":
+        return SCHEDULE_WORDS.test(rawText) && (PAY_WORDS.test(rawText) || AMOUNT_TO_SOMEONE.test(rawText));
+      case "top_up_agent":
+        return /\b(?:top\s*up|topup|fund|deposit|add|refill|load|send|transfer|put)\b/i.test(rawText);
+      default:
+        return true;
+    }
+  };
+  return steps.filter((s) => !asked(s)).map((s) => s.stepId);
+}
+
 type Unmask = (s: string | undefined) => string | undefined;
 
 /** How a step's amount reads to the judge, in words, with refs resolved by code. */
@@ -536,6 +703,10 @@ export function renderPlanForJudge(steps: readonly PlanStepSpec[], unmask: Unmas
     if (from || into) parts.push(`${from ?? "?"} to ${into ?? "?"}`);
     else if (s.tokenRef) parts.push(`token ${tokenOf(s.tokenRef) ?? s.tokenRef}`);
     if (s.recurrence) parts.push(`repeats ${s.recurrence}`);
+    // Where and when (postmortem R-111): every action runs on Sepolia; a schedule's start as the plan states it.
+    if (ACTION_PLAN_OPS.has(s.op)) parts.push("network Sepolia");
+    const start = unmask(s.startLocal) ?? s.startLocal;
+    if (start) parts.push(`starts ${start}`);
     if (s.searchQuery) parts.push(`search "${unmask(s.searchQuery) ?? s.searchQuery}"`);
     return `${i + 1}. ${s.op.replace(/_/g, " ")}${parts.length ? `: ${parts.join("; ")}` : ""}`;
   });

@@ -1,0 +1,79 @@
+[package]
+name = "paws-docreader"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "PAWS document reader: a sandboxed helper that turns one PDF invoice (stdin) into a checked DocumentExtraction (stdout). No network, no files outside its resources, no child processes."
+
+# Its own package on purpose (like reminders/): it does NOT depend on the wallet crate, so it can't link signing,
+# the Node bridge, Tor or any network client. src-tauri launches it through `launch/` (paws-doclaunch).
+[workspace]
+members = [".", "launch"]
+
+[[bin]]
+name = "paws-docreader"
+path = "src/main.rs"
+
+[features]
+# OCR on (D14). Off only for the Linux cross-checks of the Windows / macOS code in ci.py: tract-linalg's build script
+# compiles assembly with a C compiler for the target. A helper built without it verifies its model files, then
+# refuses to start (doc.helper_failed), so it can never pass a document.
+default = ["ocr"]
+ocr = ["dep:tract-onnx", "dep:unicode-bidi"]
+# Test-only (spec §10): a fixed probe input on stdin makes the helper try forbidden things after the sandbox is on,
+# and `--no-sandbox` skips it so the tests can prove self_check() refuses. Never in a bundled build: the release check in CI refuses a binary built
+# with it (the documents job runs the release binary with --no-sandbox and expects exit 64).
+test-hooks = []
+
+[dependencies]
+paws-doclaunch = { path = "launch" }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+# Inflate FlateDecode streams for the D1 signature scan, with an output cap (decompression bombs).
+miniz_oxide = "0.8"
+# PDFium bound at runtime to the pinned library in the bundle (assets.json); thread_safe serialises calls.
+# OCR (D14): liteparse's OCRia pipeline, vendored in src/ocr/ocria, on tract (pure Rust, no native runtime).
+tract-onnx = { version = "0.23", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
+thiserror = "2"
+# QR codes (D4), pure Rust, fed grey pixels (no image crate).
+rqrr = { version = "0.11", default-features = false }
+# The crops' PNG data URLs.
+base64 = "0.22"
+pdfium-render = { version = "0.9.6", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+
+[dev-dependencies]
+sha2 = "0.10"
+hex = "0.4"
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+landlock = "0.4"
+seccompiler = "0.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+] }
+
+# Dev builds (pnpm dev, cargo test) are optimised too: unoptimised, the helper's pixel loops (renders, ink map, OCR
+# pre-processing, QR) make a real invoice take ~15 s against the 20 s kill (HELPER_TIMEOUT). Debug assertions stay on.
+[profile.dev]
+opt-level = 3
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

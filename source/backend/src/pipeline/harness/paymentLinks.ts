@@ -15,15 +15,16 @@ import type { PaymentLinkRequest } from "../../schemas/harness";
 
 // "a payment link", "request a payment", "a link so Bob can pay me", and a plain "generate the link for 0.001 eth"
 // (a making verb, "link", then "for" / "to receive"); never "link my wallet", "create a link to my wallet" or the LINK token.
+const WALLET_LINK = /\b(?:link\s+(?:my\s+)?wallet|link\s+to\s+(?:my\s+)?wallet)\b/i;
 const ASKS_FOR_LINK =
-  /\b(?:payment|pay|invoice)[\s-]+(?:link|request|url)s?\b|\brequest\s+(?:a\s+)?payment\b|\blink\s+(?:to|so\s+\S+\s+can)\s+pay\s+me\b|\b(?:generate|create|make|give\s+me|get\s+me|share)\s+(?:a|an|the|my|one)?\s*link\s+(?:for|to\s+(?:get|receive|collect))\b/i;
+  /\b(?:payment|pay|invoice)[\s-]+(?:link|request|url)s?\b|\brequest\s+(?:a\s+|for\s+)?(?:payment|eth)\b|\b(?:link|url)\b.*\b(?:pay\s+me|get\s+paid|get\s+payment|receive|recieve|collect|payment)\b|\b(?:pay\s+me|get\s+paid|receive\s+payment|recieve\s+payment)\b.*\b(?:link|url)\b|\b(?:generate|create|make|give\s+me|get\s+me|share|send\s+me)\s+(?:a|an|the|my|one)?\s*(?:link|url)\s+(?:for|to)\b/i;
 
-/** True when the message asks for a payment link (the only messages that get the extra planner rules). */
-export const wantsPaymentLink = (text: string): boolean => ASKS_FOR_LINK.test(text);
+/** True when the message asks for a payment link. */
+export const wantsPaymentLink = (text: string): boolean => !WALLET_LINK.test(text) && ASKS_FOR_LINK.test(text);
 
-/** Appended to the v1 planner prompt for payment-link messages only. */
+/** Appended to the v1 planner prompt when paymentLinks is enabled. */
 export const PAYMENT_LINK_PLANNER_RULES =
-  "\nPayment links: when the user asks to generate or create a payment link or payment request (someone else will pay the user), reply with one step " +
+  "\nPayment links (op: \"payment_link\", allowed in `Exact op values`): when the user asks to generate, create, or send a payment link, payment URL, or payment request (someone else will pay the user), reply with one step " +
   "{\"type\":\"multi_task_plan\",\"mode\":\"consecutive\",\"steps\":[{\"stepId\":\"s1\",\"op\":\"payment_link\",\"tokenRef\":\"ETH\",\"amountExpr\":{\"kind\":\"literal\",\"amtRef\":\"<AMT_1>\"},\"rawClause\":\"...\"}]}. " +
   "Never add a recipient: a payment link always pays into the user's active wallet. If no amount was given, reply {\"type\":\"clarify\",\"text\":\"How much ETH should the payment link ask for?\"}.";
 
@@ -64,18 +65,24 @@ export function buildPaymentLinkRequest(args: {
   messageTokens: readonly string[];
   /** The user's own value behind a ref in this message (`<AMT_1>` → "0.001"); undefined for anything else, including refs from earlier turns. */
   resolveRef: (ref: string) => string | undefined;
+  /** True when an earlier turn in the same session already involved a payment_link request. */
+  priorTurnWasPaymentLink?: boolean;
   account: { name: string; address: string };
 }): PaymentLinkOutcome {
   const { step, userText } = args;
-  // The op is the model's choice; the request has to be the user's.
-  if (!wantsPaymentLink(userText)) return { ok: false, kind: "refuse", text: PAYMENT_LINK_TEXT.notAsked };
+  // The op is the model's choice; the request has to be the user's (or a follow-up to a prior payment_link turn).
+  if ((!wantsPaymentLink(userText) && !args.priorTurnWasPaymentLink) || (/\b(?:send|pay|transfer)\b\s+(?:\S+\s+){0,4}to\b/i.test(userText) && !wantsPaymentLink(userText))) {
+    return { ok: false, kind: "refuse", text: PAYMENT_LINK_TEXT.notAsked };
+  }
   if (step.recipientRef || step.recipientNameRef || step.recipientRefs?.length || NAMES_A_RECIPIENT.test(userText)) {
     return { ok: false, kind: "refuse", text: PAYMENT_LINK_TEXT.recipient };
   }
   if (OTHER_NETWORK.test(userText)) return { ok: false, kind: "refuse", text: PAYMENT_LINK_TEXT.network };
   // The asset is the user's, never a default: "a link for 0.5 USDC" must not become 0.5 ETH (audit C-2).
-  // "link" in "payment link" is the request, not Chainlink: LINK counts only when the word appears outside that phrase.
-  const linkNamed = /\blink\b/i.test(userText.replace(new RegExp(ASKS_FOR_LINK.source, "gi"), " "));
+  // "link" in "payment link" or "a link" is the request, not Chainlink: LINK counts only when the word appears outside those phrases.
+  const linkNamed = /\blink\b/i.test(
+    userText.replace(/\b(?:payment|pay|invoice)[\s-]+link\b/gi, " ").replace(/\b(?:a|an|the|my|one)\s+link\b/gi, " "),
+  );
   const named = args.messageTokens.map((t) => t.toUpperCase()).filter((t) => t !== "LINK" || linkNamed);
   if ((args.token ?? "ETH").toUpperCase() !== "ETH" || named.some((t) => t !== "ETH")) {
     return { ok: false, kind: "refuse", text: PAYMENT_LINK_TEXT.asset };
@@ -85,6 +92,12 @@ export function buildPaymentLinkRequest(args: {
   const literal = (step.amountExpr?.kind ?? "literal") === "literal";
   const typed = literal && ref && AMOUNT_REF.test(ref) ? args.resolveRef(ref)?.trim() : undefined;
   if (!typed || !ETH_AMOUNT.test(typed)) return { ok: false, kind: "clarify", text: PAYMENT_LINK_TEXT.noAmount };
+  // PL-1: with more than one number in the message, the amount is the one typed with ETH, never the model's pick.
+  const esc = typed.replace(/\./g, "\\.");
+  const numbers = new Set(userText.match(/(?<![\w.])\d+(?:\.\d+)?(?![\w.])/g) ?? []);
+  if (numbers.size > 1 && !new RegExp(`(?<![\\w.])${esc}\\s*(?:eth|ether)\\b`, "i").test(userText)) {
+    return { ok: false, kind: "clarify", text: PAYMENT_LINK_TEXT.noAmount };
+  }
   const gwei = gweiOf(typed);
   if (gwei === null) return { ok: false, kind: "clarify", text: PAYMENT_LINK_TEXT.tooPrecise };
   if (gwei === 0n) return { ok: false, kind: "clarify", text: PAYMENT_LINK_TEXT.noAmount };

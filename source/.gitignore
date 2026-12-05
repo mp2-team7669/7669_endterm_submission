@@ -1,0 +1,86 @@
+node_modules/
+dist/
+.DS_Store
+.env*
+
+# Rust / Tauri
+frontend/src-tauri/target/
+frontend/src-tauri/gen/
+frontend/src-tauri/reminders/target/
+frontend/src-tauri/docreader/target/
+frontend/src-tauri/pool-prover/target/
+frontend/src-tauri/gen/schemas/
+
+# Python
+training/.venv/
+__pycache__/
+*.ipynb_checkpoints
+training/outputs/
+# Datasets stay local, never in git (they can name people and places); only the empty folders are kept.
+training/data/*
+!training/data/processed/
+!training/data/splits/
+training/data/processed/*
+training/data/splits/*
+!training/data/processed/.gitkeep
+!training/data/splits/.gitkeep
+# the dual-guard datasets stay local; their cleaning scripts and policies are code
+paws_dual_guard_repaired/*
+!paws_dual_guard_repaired/scripts/
+!paws_dual_guard_repaired/shared/
+
+# Large model files are versioned with Git LFS, not plain git
+# Leftovers from older source checkouts
+backend/native/
+/third_party/ows-core/
+
+# Local models (downloaded / exported, never committed)
+/models/
+
+# Local CLI state (the alignment judge's instructions cache)
+.paws-local/
+
+# Local archives (e.g. repo snapshots), never committed
+/paws.zip
+
+# The problem statement: kept locally, never committed
+/Ethereum_PS.pdf
+
+# Local technical documentation - do not push
+docs/technical-postmortem/
+docs/technical-postmortem-v2
+
+# Standalone trial test environment
+/trial/
+
+# Personal Claude Code rules and notes, never committed
+/CLAUDE.local.md
+/.claude/notes/
+
+/backend/src/data
+
+# synthetic invoices for manual document-attachment tests (never committed)
+sample-invoices/
+
+# paws-docreader staged for release bundles (scripts/bundle-docreader.mjs)
+/frontend/src-tauri/binaries/
+
+
+research/openrouter-improvement
+research/openrouter-investigation
+
+research/near-ai-investigation
+
+research/model-api-benchmark
+
+
+docs/reports/Policy-checks.md
+
+docs/cli
+
+docs/final-policy-checks.md
+
+docs/architecture/evaluation
+# Android signing keys: never in the repo (build-scripts/android/README.md)
+*.jks
+*.keystore

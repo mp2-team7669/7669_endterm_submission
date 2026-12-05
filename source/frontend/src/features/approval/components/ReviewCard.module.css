@@ -1,0 +1,376 @@
+/* Review card for a prepared send or swap, shown inside a Mittens reply. */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Once decided, the card stays as a quieter record. */
+.card[data-status="cancelled"] {
+  opacity: 0.7;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  border-radius: 50%;
+  background: var(--color-tile);
+  color: var(--color-primary);
+}
+
+.kicker {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.amount {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.arrow {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.recipient {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-sm);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+}
+
+.badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-tile);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* A batch's payments, one per line. */
+.payments {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.payments .recipient {
+  margin: 0;
+}
+
+/* A new address is worth a second look. */
+.badge[data-new="true"] {
+  background: color-mix(in srgb, var(--color-accent-orange) 14%, transparent);
+  color: var(--color-accent-orange);
+}
+
+/* A contact added from chat and not confirmed, or a value from earlier in this chat. */
+.origin,
+.memory {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.originRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.origin {
+  margin-top: 0;
+  color: var(--color-accent-orange);
+}
+
+.confirmContact {
+  padding: 2px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-accent-orange) 45%, transparent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-accent-orange);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.confirmContact:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent-orange) 12%, transparent);
+}
+
+.confirmContact:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* This chat and the address book disagree about the recipient: a strong warning, addresses in full. */
+.collision {
+  padding: var(--space-3);
+  border: 1px solid var(--color-negative);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-negative) 8%, transparent);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.collision p {
+  margin: 0;
+}
+
+.collision p:first-child {
+  font-weight: 600;
+  color: var(--color-negative);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.row dt {
+  color: var(--color-text-muted);
+}
+
+.row dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-accent-orange) 10%, transparent);
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.warnings li > :first-child {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-accent-orange);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  /* 44px floor: comfortable to tap on touch screens */
+  min-height: max(44px, calc(48 * var(--u)));
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.primary {
+  flex: 2;
+  border: 0;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.secondary {
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+}
+
+.secondary:hover {
+  background: var(--color-tile);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-subtle);
+  text-align: center;
+}
+
+.outcome {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* Text stays plain while the network works on it; colour only once it has settled. */
+.outcome[data-status="confirmed"] {
+  color: var(--color-positive);
+}
+
+.outcome[data-status="failed"] {
+  color: var(--color-negative);
+}
+
+/* Long lines (a failure reason) wrap next to the icon instead of under it. */
+.outcome[data-status] {
+  align-items: flex-start;
+}
+
+/* A small version of the Send screen's result icon (actions.module.css .check / .spinner). */
+.statusIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.statusIcon[data-status="pending"] {
+  background: var(--color-primary);
+}
+
+.statusIcon[data-status="confirmed"] {
+  background: var(--color-positive);
+}
+
+.statusIcon[data-status="failed"] {
+  background: var(--color-negative);
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: review-spin 0.9s linear infinite;
+}
+
+@keyframes review-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.unclearIcon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-accent-orange);
+}
+
+.explorerWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.explorerLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.explorerLink:hover {
+  background: var(--color-tile);
+}
+
+.linkNote {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Records where nothing went out stay quieter. */
+.card[data-status="expired"],
+.card[data-status="failed"] {
+  opacity: 0.85;
+}
+
+/* "From invoice INV-…" and the payee address as printed on the invoice (a crop of the rendered page). */
+.document {
+  margin: 4px 0 8px;
+  font-size: 0.85rem;
+}
+.document img {
+  display: block;
+  max-width: 100%;
+  margin-top: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+}

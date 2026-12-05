@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 680" width="1100" height="680" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <filter id="rough" x="-2%" y="-2%" width="104%" height="104%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.0" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <marker id="head" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M1,1 L11,6 L1,11" fill="none" stroke="#1e1e1e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1100" height="680" fill="#ffffff"/>
+
+  <g filter="url(#rough)" stroke-width="1.8">
+    <!-- Message -->
+    <rect x="370" y="28" width="360" height="68" rx="14" fill="#F1EFE8" stroke="#5F5E5A"/>
+
+    <!-- Session memory -->
+    <rect x="330" y="136" width="440" height="72" rx="14" fill="#E1F5EE" stroke="#0F6E56"/>
+
+    <!-- Subgraph: Sent to the cloud, masked -->
+    <rect x="44" y="252" width="450" height="256" rx="20" fill="#F6F5FE" stroke="#534AB7" stroke-dasharray="6 4"/>
+    <rect x="74" y="304" width="390" height="72" rx="12" fill="#EEEDFE" stroke="#534AB7"/>
+    <rect x="74" y="416" width="390" height="72" rx="12" fill="#EEEDFE" stroke="#534AB7"/>
+
+    <!-- Subgraph: Kept on the device, real values -->
+    <rect x="606" y="252" width="450" height="256" rx="20" fill="#FDF7EC" stroke="#854F0B" stroke-dasharray="6 4"/>
+    <rect x="636" y="304" width="390" height="72" rx="12" fill="#FAEEDA" stroke="#854F0B"/>
+    <rect x="636" y="416" width="390" height="72" rx="12" fill="#FAEEDA" stroke="#854F0B"/>
+
+    <!-- Review card + PIN -->
+    <rect x="636" y="564" width="390" height="74" rx="14" fill="#E1F5EE" stroke="#0F6E56"/>
+  </g>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#1e1e1e" stroke-width="1.8" marker-end="url(#head)">
+    <!-- Message -> Session memory -->
+    <path d="M550,96 L550,132"/>
+    <!-- Session memory -> Masked summary -->
+    <path d="M440,208 L269,300"/>
+    <!-- Session memory -> Judge memory -->
+    <path d="M660,208 L831,300"/>
+    <!-- Masked summary -> Cloud planner -->
+    <path d="M269,376 L269,412"/>
+    <!-- Judge memory -> Local alignment judge -->
+    <path d="M831,376 L831,412"/>
+    <!-- Cloud planner -> Local alignment judge -->
+    <path d="M464,452 L632,452"/>
+    <!-- Local alignment judge -> Review card + PIN -->
+    <path d="M831,488 L831,560"/>
+  </g>
+
+  <!-- Labels -->
+  <g text-anchor="middle" fill="#1e1e1e">
+    <!-- Message -->
+    <text x="550" y="56" font-size="16" font-weight="700" fill="#2C2C2A">Message</text>
+    <text x="550" y="78" font-size="13" fill="#5F5E5A">“send him the same”</text>
+
+    <!-- Session memory -->
+    <text x="550" y="166" font-size="16" font-weight="700" fill="#04342C">Session memory</text>
+    <text x="550" y="188" font-size="13" fill="#0F6E56">last 12 turns · people, pronouns, amounts</text>
+
+    <!-- Cloud subgraph title -->
+    <text x="269" y="282" font-size="14" font-weight="700" fill="#534AB7">Sent to the cloud, masked</text>
+    <text x="269" y="334" font-size="16" font-weight="700" fill="#26215C">Masked summary</text>
+    <text x="269" y="356" font-size="13" fill="#534AB7">last 8 turns as placeholders</text>
+    <text x="269" y="446" font-size="16" font-weight="700" fill="#26215C">Cloud planner</text>
+    <text x="269" y="468" font-size="13" fill="#534AB7">plans with placeholders only</text>
+
+    <!-- Local subgraph title -->
+    <text x="831" y="282" font-size="14" font-weight="700" fill="#854F0B">Kept on the device, real values</text>
+    <text x="831" y="334" font-size="16" font-weight="700" fill="#412402">Judge memory</text>
+    <text x="831" y="356" font-size="13" fill="#854F0B">saved contacts, last request, network</text>
+    <text x="831" y="446" font-size="16" font-weight="700" fill="#412402">Local alignment judge</text>
+    <text x="831" y="468" font-size="13" fill="#854F0B">checks the plan against them</text>
+
+    <!-- Edge label: plan -->
+    <rect x="526" y="438" width="48" height="22" rx="6" fill="#ffffff"/>
+    <text x="550" y="454" font-size="13" font-weight="700" fill="#1e1e1e">plan</text>
+
+    <!-- Review card + PIN -->
+    <text x="831" y="595" font-size="16" font-weight="700" fill="#04342C">Review card + PIN</text>
+    <text x="831" y="617" font-size="13" fill="#0F6E56">nothing is signed without them</text>
+  </g>
+</svg>
