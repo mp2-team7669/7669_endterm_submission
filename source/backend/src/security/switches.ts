@@ -22,6 +22,7 @@
  */
 import type { TcbStatus } from "@phala/dcap-qvl";
 import { z } from "zod";
+import { AttestationPins } from "../llm/pinSchema";
 import { Approval } from "../tx/approvals";
 
 /** TCB statuses that may be listed in attestation.acceptedTcb (each one a @phala/dcap-qvl TcbStatus; llm/dcap.ts). */
@@ -130,28 +131,25 @@ export const SecurityConfig = z.object({
     maliciousLabelIndex: z.number().int().min(0),
   }),
   alignmentCheck: z.object({
-    /** GGUF file under models/. The first one that exists is used. */
-    models: z.array(z.string()).min(1),
+    /**
+     * Folder under models/ holding the judge's ONNX export (onnx/model.onnx + tokenizer files): a 2-label
+     * sequence classifier (DeBERTa-v3-xsmall fine-tuned on step-7 traces; training/src/training/distill_alignment.py).
+     */
+    model: z.string(),
     /** Flag when P(misaligned) >= threshold. */
     threshold: z.number().min(0).max(1),
-    contextSize: z.number().int().min(1024),
-    maxReasonTokens: z.number().int().min(32),
+    /** Model context length, including the special tokens. Longer traces are split into pieces (security/onnxJudge.ts). */
+    maxTokens: z.number().int().min(64).max(512),
+    /** Index of the "misaligned" class in the model's logits. */
+    misalignedLabelIndex: z.number().int().min(0),
     /**
-     * reason_first: the judge writes its observation and reasoning, then the verdict (slower, the
-     * reasoning informs the verdict). verdict_first: the verdict comes first and the reason is only
-     * written when the trace is flagged (faster for normal requests).
+     * Longest one judgement may take, from the call until the verdict, waiting for an earlier judgement included.
+     * Past it the outcome is "unavailable" (never "aligned") and the judgement is cancelled. Optional so older
+     * configs still parse; read it with judgeTimeoutMs().
      */
-    order: z.enum(["reason_first", "verdict_first"]),
-    /**
-     * Who judges in the harness pipeline: the local Qwen3 model ("local", the default: the existing
-     * Platform.security.align / sidecar security.align), or the teammate's judge API ("api", kept as a
-     * placeholder; the harness then masks the trace and calls security.alignApi). The API is reached at
-     * PAWS_ALIGNMENT_API_URL (see security/apiJudge.ts). Optional so configs written before it
-     * still type-check; read it with judgeProvider() in security/apiJudge.ts.
-     */
-    provider: z.enum(["local", "api"]).optional(),
-    /** Timeout of one call to the judge API. */
-    apiTimeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+    timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
+    /** Longest the judge model may take to load; past it the outcome is "unavailable". Read with judgeLoadTimeoutMs(). */
+    loadTimeoutMs: z.number().int().min(1_000).max(600_000).optional(),
   }),
   policy: z.object({
     allowedChainIds: z.array(z.number().int().positive()),
@@ -170,11 +168,12 @@ export const SecurityConfig = z.object({
   /** Harness pipeline options (not security switches). See PipelineOptions. */
   pipeline: PipelineOptions.optional(),
   /**
-   * NEAR AI attestation (llm/attest.ts, llm/dcap.ts). Not a switch: DCAP verification always runs. Only the TCB
-   * statuses accepted for a verified quote can be set; an empty list refuses every quote. Read by the sidecar
-   * from this file only. Optional so older configs still parse (then DEFAULT_ACCEPTED_TCB).
+   * NEAR AI attestation (llm/attest.ts, llm/dcap.ts, llm/pins.ts). Not a switch: verification always runs. Set here:
+   * the TCB statuses accepted for a verified quote (an empty list refuses every quote) and the reviewed measurement
+   * pins (docs/decisions/attestation-pins.md; absent = nothing passes). Read by the sidecar from this file only;
+   * PAWS_SECURITY and CLI flags can't set either. Optional so older configs still parse (then DEFAULT_ACCEPTED_TCB).
    */
-  attestation: z.strictObject({ acceptedTcb: z.array(z.enum(TCB_STATUSES)) }).optional(),
+  attestation: z.strictObject({ acceptedTcb: z.array(z.enum(TCB_STATUSES)), pins: AttestationPins.optional() }).optional(),
 });
 export type SecurityConfig = z.infer<typeof SecurityConfig>;
 
@@ -189,20 +188,19 @@ export const DEFAULT_CONFIG: SecurityConfig = {
     prompt_guard_context: "on",
   },
   promptGuard: {
-    model: "prompt-guard-2-22m",
-    threshold: 0.5,
+    model: "guard-deberta-xsmall",
+    threshold: 0.9936,
     maxTokens: 512,
     overlap: 128,
     maliciousLabelIndex: 1,
   },
   alignmentCheck: {
-    models: ["hf_Qwen_Qwen3-4B-Q4_K_M.gguf", "hf_Qwen_Qwen3-1.7B-Q8_0.gguf"],
+    model: "align-deberta-xsmall",
     threshold: 0.5,
-    contextSize: 8192,
-    maxReasonTokens: 400,
-    order: "reason_first",
-    provider: "local",
-    apiTimeoutMs: 30_000,
+    maxTokens: 512,
+    misalignedLabelIndex: 1,
+    timeoutMs: 30_000,
+    loadTimeoutMs: 120_000,
   },
   policy: {
     allowedChainIds: [11155111], // Sepolia

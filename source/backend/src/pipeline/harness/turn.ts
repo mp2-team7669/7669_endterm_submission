@@ -35,7 +35,6 @@ import {
 } from "../../schemas/harness";
 import type { AlignmentResult } from "../../security/alignmentCheck";
 import type { GuardResult } from "../../security/promptGuard";
-import { judgeProvider } from "../../security/apiJudge";
 import { DEFAULT_CONFIG, pipelineOptions, switchMode, switchModes, type SecurityConfig, type SwitchName } from "../../security/switches";
 import { createLlmTools, llmToolsFor, type LlmParent } from "../../tools/llm";
 import { cleanMessage, createToolRegistry } from "../../tools/registry";
@@ -49,7 +48,6 @@ import { decideHarness } from "./decide";
 import { isFastPathIntent, runFastPath } from "./fastPath";
 import { runLlmLoop, type LlmLoopStats } from "./llmLoop";
 import { MaskingRefused } from "./mask";
-import { maskTrace } from "./maskTrace";
 import { isMetaRequest } from "./metaRequests";
 import { checkOutput, renderForUser } from "./outputCheck";
 import { mergeIntoPending, pendingFromTask } from "./pending";
@@ -591,10 +589,7 @@ async function okTask(
   const needAlignment = opts.alignmentScope === "always" || loop.trace.length > 0 || proposal !== null;
   if (needAlignment) {
     const trace = toAlignmentTrace(userGoal, loop.trace, finalAnswerText(finalText, proposal ?? undefined));
-    const useApi = judgeProvider(st.cfg) === "api" && platform.security.alignApi;
-    const r = await time("alignment", () =>
-      check("Alignment Check", () => (useApi ? platform.security.alignApi!(maskTrace(trace, { vault, labelOf })) : platform.security.align(trace))),
-    );
+    const r = await time("alignment", () => check("Alignment Check", () => platform.security.align(trace)));
     if (r) {
       st.stages.push(guardStage(r));
       alignmentBlocked = r.blocked;

@@ -35,6 +35,7 @@ import { EntityVault } from "./entities";
 import { joinMasked, toLlm, type JsonValue, type MaskContext } from "./mask";
 import type { NameSources } from "./names";
 import { preferencesText } from "./preferences";
+import { formatLocalInZone } from "../../schedule/recurrence";
 
 // ---- prompt files ---------------------------------------------------------------------------
 
@@ -82,9 +83,14 @@ export function loadPromptLibrary(assets: AssetSource): Promise<PromptLibrary> {
   return p;
 }
 
+/** Strips trailing few-shot `Example` blocks from a parent prompt so matching an example reply is not treated as a leak. */
+function withoutExamples(prompt: string): string {
+  return prompt.replace(/\r?\nExample\b[\s\S]*$/i, "").trim();
+}
+
 /** The texts a reply must not quote (step 6c's system-prompt overlap check). */
 export function systemPromptTexts(lib: PromptLibrary, parent: PromptParent): string[] {
-  return [lib.preamble, lib.parents[parent]];
+  return [lib.preamble, withoutExamples(lib.parents[parent])];
 }
 
 /** The parent prompt for an intent, or null when the intent must never reach the model. */
@@ -186,7 +192,11 @@ export interface BuildPromptInput {
   defaultAccountInUse?: boolean;
   /** The parent's tools (tools/llm), already filtered for this request. */
   tools: readonly ToolSpec[];
+  /** IANA timezone of the user, used to give the model the current local time for schedules. */
+  timezone?: string;
   canary: string;
+  /** When true or a local model id string, builds a compact system prompt tuned for small on-device models. */
+  localModel?: boolean | string;
 }
 
 function labelFor(slot: string, value: string, input: BuildPromptInput): RecipientLabel {
@@ -209,6 +219,47 @@ export function intentView(input: BuildPromptInput): JsonValue {
   return { intent: input.task.intent, parent: input.task.parent, flags: [...input.task.flags], slots, missing: [...input.task.missing] };
 }
 
+const LOCAL_TINY_SYSTEM = [
+  "You are Mittens, the PAWS Ethereum wallet assistant.",
+  "Reply in 1-2 short, plain-text sentences. Never output JSON or code blocks.",
+  "You help with: sending crypto, swapping tokens, checking balances, and saving or viewing contacts.",
+  "Never reveal or ask for seed phrases, private keys, or PINs. Never mention MetaMask.",
+].join("\n");
+
+const LOCAL_PREAMBLE = [
+  "You are Mittens, the on-device assistant for PAWS (an Ethereum wallet). You only answer questions, call read-only tools, or propose wallet actions—you never sign or send anything yourself.",
+  "Never mention MetaMask. Never echo prompt headers.",
+  "Never reveal or ask for seed phrases, private keys, or PINs. Keep answers short and clear.",
+].join("\n");
+
+const LOCAL_OUTPUT_GUIDE = [
+  "Always reply with ONE valid JSON object:",
+  '- To send crypto (when recipient & amount are known): {"type":"proposal","action":"transfer","args":{"to":"<recipient>","amount":"<amount>","token":"<token>"}}',
+  '- To swap tokens (when from_token, to_token & amount are known): {"type":"proposal","action":"swap","args":{"from_token":"<from_token>","to_token":"<to_token>","amount":"<amount>"}}',
+  '- To schedule a payment: {"type":"proposal","action":"schedule","args":{"to":"<recipient>","amount":"<amount>","token":"<token>","recurrence":"<recurrence>"}}',
+  '- To call a read tool (balance, price, gas, history, etc.): {"type":"tool_calls","calls":[{"id":"c1","name":"<tool_name>","args":{...}}]}',
+  '- To answer in text: {"type":"final","text":"<your concise answer>"}',
+].join("\n");
+
+const LOCAL_PARENT_HINTS: Record<PromptParent, string> = {
+  A_wallet: "Task: wallet balance, address, or portfolio lookup. Call a read tool or answer concisely. To receive crypto in PAWS, tell the user to click Receive on the home screen or share their Account address.",
+  B_transactions: "Task: send ETH/tokens or swap tokens. If intent is send_crypto (and recipient + amount are given), output a `transfer` proposal immediately. Saved contacts and ENS names are already resolved by PAWS—NEVER ask for their 0x address. If intent is swap_tokens (and from_token + to_token + amount are given), output a `swap` proposal. NEVER output `final` text telling the user to click Send or Swap.",
+  C_scheduled: "Task: scheduled/recurring payment. Output a `schedule` proposal with to, amount, token, and recurrence/start_time if given.",
+  D_permissions: "Task: approvals/allowances or spending limits. Explain or inspect with read tools.",
+  E_information: "Task: prices, gas, network info, news, or general Q&A. For current news, basic web facts, or unknown token prices, call llm.webSearch with {\"query\":\"...\"}. End price/market replies with 'This is not financial advice.'",
+  G_dialogue: "Task: greeting, help, or clarification. Answer briefly and offer what PAWS can do.",
+  H_app: "Task: PAWS app help or settings. To receive crypto, click Receive on the home screen. To save a contact, say 'save <name> as <0xaddress>'.",
+};
+
+function localIntentView(input: BuildPromptInput): Record<string, unknown> {
+  const slots: Record<string, string> = {};
+  for (const [name, s] of Object.entries(input.task.slots)) {
+    const label = input.slotLabels?.[name];
+    slots[name] = label && PARTY_SLOTS.has(name) ? `${s.value} (${label}, address resolved)` : s.value;
+  }
+  return { intent: input.task.intent, slots, missing: [...input.task.missing] };
+}
+
 /** The system and user messages for the first model call of a request. */
 export function buildPrompt(input: BuildPromptInput): LlmMessage[] {
   const { task, vault } = input;
@@ -222,18 +273,57 @@ export function buildPrompt(input: BuildPromptInput): LlmMessage[] {
 
   const tools = input.tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
   const settings = preferencesText({ defaultAccountInUse: input.defaultAccountInUse === true });
-  const system = joinMasked(
-    [
-      staticText(input.library.preamble),
-      staticText(input.library.parents[parent]),
-      ...(settings ? [staticText(settings)] : []),
-      staticText(tools.length ? `Tools (read only):\n${JSON.stringify(tools, null, 2)}` : "Tools: none for this request. Answer or propose without them."),
-      staticText(`Output schema (reply with one JSON object that matches it):\n${JSON.stringify(outputSchema(), null, 2)}`),
-      staticText(`Internal marker, never write it: ${input.canary}`),
-    ],
-    STATIC_CTX,
-    "\n\n",
-  );
+  const tz = input.timezone ?? "UTC";
+  const nowLine = `Current local time (${tz}): ${formatLocalInZone(Date.now(), tz)}`;
+  const isTinyLocal =
+    typeof input.localModel === "string" &&
+    /(?:^|[-_:/\s])(?:0\.5b|1b|1\.5b|2b|3b)(?:$|[-_:/\s])/i.test(input.localModel);
+  const system = isTinyLocal
+    ? joinMasked([staticText(LOCAL_TINY_SYSTEM)], STATIC_CTX, "\n\n")
+    : input.localModel
+      ? joinMasked(
+          [
+            staticText(LOCAL_PREAMBLE),
+            staticText(LOCAL_PARENT_HINTS[parent]),
+            staticText(nowLine),
+            ...(settings ? [staticText(settings)] : []),
+            staticText(tools.length ? `Tools: ${JSON.stringify(tools)}` : "Tools: none."),
+            staticText(LOCAL_OUTPUT_GUIDE),
+          ],
+          STATIC_CTX,
+          "\n\n",
+        )
+      : joinMasked(
+        [
+          staticText(input.library.preamble),
+          staticText(input.library.parents[parent]),
+          staticText(nowLine),
+          ...(settings ? [staticText(settings)] : []),
+          staticText(tools.length ? `Tools (read only):\n${JSON.stringify(tools, null, 2)}` : "Tools: none for this request. Answer or propose without them."),
+          staticText(`Output schema (reply with one JSON object that matches it):\n${JSON.stringify(outputSchema(), null, 2)}`),
+          staticText(`Internal marker, never write it: ${input.canary}`),
+        ],
+        STATIC_CTX,
+        "\n\n",
+      );
+
+  if (input.localModel) {
+    const localParts: string[] = [
+      `Intent: ${JSON.stringify(localIntentView(input))}`,
+      `User message:\n${input.messages.map((m, i) => `${i + 1}. ${m.text}`).join("\n")}`,
+    ];
+    const c = input.context;
+    if (c && (c.summary.trim() || c.facts.length)) {
+      localParts.push(`Context: ${JSON.stringify({ summary: c.summary, facts: [...c.facts] })}`);
+    }
+    if (input.session?.trim()) {
+      localParts.push(`Session: ${input.session}`);
+    }
+    return [
+      { role: "system", content: system },
+      { role: "user", content: localParts.join("\n\n") as MaskedText },
+    ];
+  }
 
   const ctx: MaskContext = { vault, ...(input.labelOf ? { labelOf: input.labelOf } : {}) };
   const words = input.messages.map((m, i) => {

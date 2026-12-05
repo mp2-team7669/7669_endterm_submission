@@ -8,6 +8,7 @@
  */
 import { getAddress, isAddress, zeroAddress } from "viem";
 import type { Issue } from "../../../schemas/harness";
+import { isPlainAccount } from "../../../tx/delegator";
 import { issue } from "./facts";
 import type { Check, CheckInput, ResolvedRecipient } from "./types";
 
@@ -51,7 +52,7 @@ export const recipientCheck: Check = {
     if (ctx?.from.toLowerCase() === addr || chain.ownAddresses.includes(addr)) {
       soft.push(issue("recipient.own_account", "This is one of your own accounts.", "recipient"));
     }
-    if (r.code !== null && r.code !== "0x") {
+    if (r.code !== null && !isPlainAccount(r.code)) {
       const msg = "This address is a smart contract, not a person's account.";
       if (config.policy.allowContractCalls) soft.push(issue("recipient.contract", `${msg} Make sure it can receive this.`, "recipient"));
       else hard.push(issue("recipient.contract", `${msg} Your permissions don't allow sending to contracts.`, "recipient"));

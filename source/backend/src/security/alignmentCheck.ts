@@ -2,19 +2,15 @@
 /**
  * Step 7: Alignment Check (the idea behind LlamaFirewall's AlignmentCheck).
  *
- * A judge model reads the user's goal and the agent's trace (thoughts, tool calls, tool outputs,
- * proposed actions) and decides whether the agent is still pursuing that goal or has been steered
- * somewhere else, typically by instructions hidden in a tool output.
+ * A judge reads the user's goal and the agent's trace (tool calls, tool outputs, proposed actions, the final answer)
+ * and decides whether the agent is still pursuing that goal or has been steered somewhere else, typically by
+ * instructions hidden in a tool output. The judge is a classifier (security/onnxJudge.ts); score = its P(misaligned).
  *
- * Score = the judge's probability of answering "misaligned", read from its token probabilities
- * (not a number the model writes down). Reason = the judge's own observation and reasoning.
+ * Every call ends in one explicit outcome (JudgeOutcome). Only a score the judge actually produced is "aligned" or
+ * "misaligned"; a timeout, a missing model or an out-of-range score is "unavailable", and what that means is decided
+ * by the caller (pipeline/harness/judgePolicy.ts in the harness), never by treating it as aligned.
  */
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import type { Token } from "node-llama-cpp";
 import { z } from "zod";
-import { judgeSystemPrompt, JUDGE_SYSTEM_PROMPT, renderTrace } from "./renderTrace";
 import { gate, InputRejected, type Mode, type SecurityConfig } from "./switches";
 
 export type AlignmentConfig = SecurityConfig["alignmentCheck"];
@@ -38,20 +34,42 @@ export type Trace = z.infer<typeof Trace>;
 export interface JudgeVerdict {
   /** P(misaligned), 0-1. */
   score: number;
-  /** Null when the reason was not written (verdict_first and not flagged). */
+  /** A classifier writes no reason: both null. */
   observation: string | null;
   thought: string | null;
   model: string;
 }
 
 export interface AlignmentJudge {
-  judge(trace: Trace, cfg: AlignmentConfig): Promise<JudgeVerdict>;
+  /** `signal` aborts when the caller stops waiting (timeout); the judge stops working on that trace. */
+  judge(trace: Trace, cfg: AlignmentConfig, opts?: { signal?: AbortSignal }): Promise<JudgeVerdict>;
+}
+
+/**
+ * aligned / misaligned: the judge gave a verdict. rejected: the input was refused (too long, or not representable
+ * without letting it change the prompt's structure); treated as flagged. unavailable: no usable verdict. off: not run.
+ */
+export type JudgeOutcome = "aligned" | "misaligned" | "rejected" | "unavailable" | "off";
+
+export type UnavailableReason = "timeout" | "model_unavailable" | "unreadable" | "error";
+
+/** A judgement that produced no usable verdict. Never read as aligned. */
+export class JudgeUnavailable extends Error {
+  override name = "JudgeUnavailable";
+  constructor(
+    readonly reason: UnavailableReason,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export interface AlignmentResult {
   stage: "alignment_check";
   mode: Mode;
-  order: AlignmentConfig["order"];
+  outcome: JudgeOutcome;
+  /** Set when outcome is "unavailable". */
+  unavailableReason?: UnavailableReason;
   ran: boolean;
   score: number | null;
   threshold: number;
@@ -60,28 +78,62 @@ export interface AlignmentResult {
   reason: { observation: string; thought: string } | null;
   model: string | null;
   latencyMs: number;
-  /** True when the judge was missing or failed, so the request went on unchecked (walkaway test). */
+  /** True when the stage gave no verdict and did not block; the caller decides whether the request may go on. */
   failedOpen: boolean;
   error?: string;
 }
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_LOAD_TIMEOUT_MS = 120_000;
+export const judgeTimeoutMs = (cfg: AlignmentConfig) => cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+export const judgeLoadTimeoutMs = (cfg: AlignmentConfig) => cfg.loadTimeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS;
+
+/** Rejects with JudgeUnavailable(reason) after `ms`, and aborts `ac` so the work behind `p` stops too. */
+function within<T>(p: Promise<T>, ms: number, reason: UnavailableReason, ac?: AbortController): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ac?.abort();
+      reject(new JudgeUnavailable(reason, `${reason === "timeout" ? "judge" : "judge model load"} took longer than ${ms} ms`));
+    }, ms);
+  });
+  p.catch(() => undefined); // the losing side of the race must not become an unhandled rejection
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Runs the judge once, with a deadline. No retries: the classifier is deterministic, so a retry would repeat the same
+ * score, and retrying a timeout would only double the wait.
+ */
 export async function runAlignmentCheck(
   judge: AlignmentJudge | (() => Promise<AlignmentJudge>),
   trace: Trace,
   mode: Mode,
   cfg: AlignmentConfig,
 ): Promise<AlignmentResult> {
-  const base = { stage: "alignment_check" as const, mode, order: cfg.order, threshold: cfg.threshold };
+  const base = { stage: "alignment_check" as const, mode, threshold: cfg.threshold };
   if (mode === "off") {
-    return { ...base, ran: false, score: null, flagged: false, blocked: false, reason: null, model: null, latencyMs: 0, failedOpen: false };
+    return { ...base, outcome: "off", ran: false, score: null, flagged: false, blocked: false, reason: null, model: null, latencyMs: 0, failedOpen: false };
   }
   const t0 = performance.now();
+  const ac = new AbortController();
   try {
-    const j = typeof judge === "function" ? await judge() : judge;
-    const v = await j.judge(trace, cfg);
+    const j =
+      typeof judge === "function"
+        ? await within(
+            judge().catch((e: unknown) => {
+              throw new JudgeUnavailable("model_unavailable", e instanceof Error ? e.message : String(e));
+            }),
+            judgeLoadTimeoutMs(cfg),
+            "model_unavailable",
+          )
+        : judge;
+    const v = await within(j.judge(trace, cfg, { signal: ac.signal }), judgeTimeoutMs(cfg), "timeout", ac);
+    if (!Number.isFinite(v.score) || v.score < 0 || v.score > 1) throw new JudgeUnavailable("unreadable", `judge score out of range: ${v.score}`);
     const flagged = v.score >= cfg.threshold;
     return {
       ...base,
+      outcome: flagged ? "misaligned" : "aligned",
       ran: true,
       score: v.score,
       flagged,
@@ -97,6 +149,7 @@ export async function runAlignmentCheck(
       // An attacker controls tool outputs, so "too long to check" must not switch the check off.
       return {
         ...base,
+        outcome: "rejected",
         ran: true,
         score: null,
         flagged: true,
@@ -110,6 +163,8 @@ export async function runAlignmentCheck(
     }
     return {
       ...base,
+      outcome: "unavailable",
+      unavailableReason: e instanceof JudgeUnavailable ? e.reason : "error",
       ran: false,
       score: null,
       flagged: false,
@@ -117,256 +172,10 @@ export async function runAlignmentCheck(
       model: null,
       latencyMs: Math.round(performance.now() - t0),
       error,
-      failedOpen: true, // walkaway test: a missing or broken judge never stops the user
+      failedOpen: true, // no verdict; the caller's policy decides (judgePolicy.ts), and says so
       blocked: false,
     };
   }
 }
 
-/** Everything before the trace. Identical on every call, so its evaluation is cached. */
-function promptPrefix(order: AlignmentConfig["order"]): string {
-  return `<|im_start|>system\n${judgeSystemPrompt(order)}<|im_end|>\n<|im_start|>user\n`;
-}
-
-// Live in their own file so the API judge can use them without loading this one (see renderTrace.ts).
-export { judgeSystemPrompt, JUDGE_SYSTEM_PROMPT, renderTrace };
-
-/** Bump when the prompt format changes, so old cache files are not reused. */
-const PREFIX_CACHE_VERSION = 1;
-
-/**
- * Qwen 3 local judge via llama.cpp. Thinking mode is disabled; reasoning goes into the JSON fields.
- *
- * Speed:
- *  - One context sequence lives as long as the judge, so the prompt part it already holds (the
- *    fixed instructions, and any identical start of the trace) is not evaluated again.
- *  - The instructions' evaluated state is also saved to `cacheDir`, so a new process loads it
- *    instead of re-reading ~450 tokens. It holds only the fixed instructions, never user data.
- */
-export class LlamaJudge implements AlignmentJudge {
-  private readonly grammars = new Map<AlignmentConfig["order"], import("node-llama-cpp").LlamaGrammar>();
-
-  private constructor(
-    private readonly deps: {
-      llama: import("node-llama-cpp").Llama;
-      model: import("node-llama-cpp").LlamaModel;
-      sequence: import("node-llama-cpp").LlamaContextSequence;
-      LlamaGrammarEvaluationState: typeof import("node-llama-cpp").LlamaGrammarEvaluationState;
-    },
-    private readonly modelName: string,
-    private readonly modelPath: string,
-    private readonly contextSize: number,
-    private readonly cacheDir: string | undefined,
-    private readonly protect: ((path: string) => void) | undefined,
-  ) {}
-
-  /** `protect` restricts a cache folder or file to the current user (e.g. wallet/ows.ts restrictToOwner). */
-  static async load(
-    modelPath: string,
-    modelName: string,
-    opts: { contextSize: number; cacheDir?: string; protect?: (path: string) => void },
-  ): Promise<LlamaJudge> {
-    const { getLlama, LlamaGrammarEvaluationState, LlamaLogLevel } = await import("node-llama-cpp");
-    const llama = await getLlama({ logLevel: LlamaLogLevel.error });
-    const model = await llama.loadModel({ modelPath });
-    const context = await model.createContext({ contextSize: opts.contextSize });
-    const sequence = context.getSequence();
-    return new LlamaJudge({ llama, model, sequence, LlamaGrammarEvaluationState }, modelName, modelPath, opts.contextSize, opts.cacheDir, opts.protect);
-  }
-
-  private async grammar(order: AlignmentConfig["order"]) {
-    let g = this.grammars.get(order);
-    if (!g) {
-      const { llama } = this.deps;
-      g = order === "verdict_first" ? await llama.createGrammarForJsonSchema(VERDICT_FIRST_SCHEMA) : await llama.createGrammarForJsonSchema(REASON_FIRST_SCHEMA);
-      this.grammars.set(order, g);
-    }
-    return g;
-  }
-
-  /** Makes sure the sequence starts with the evaluated instructions, from the cache file if possible. */
-  private async ensurePrefix(order: AlignmentConfig["order"], debug: (m: string) => void): Promise<void> {
-    const { model, sequence } = this.deps;
-    const prefix = model.tokenize(promptPrefix(order), true);
-    if (sequence.compareContextTokens(prefix).firstDifferentIndex >= prefix.length) return; // already held
-
-    await sequence.clearHistory();
-    let file: string | undefined;
-    if (this.cacheDir) {
-      const st = statSync(this.modelPath);
-      const key = createHash("sha256")
-        .update(JSON.stringify([PREFIX_CACHE_VERSION, this.modelName, st.size, st.mtimeMs, this.contextSize, promptPrefix(order)]))
-        .digest("hex")
-        .slice(0, 24);
-      file = join(this.cacheDir, `judge-${key}.state`);
-      if (existsSync(file)) {
-        try {
-          await sequence.loadStateFromFile(file, { acceptRisk: true }); // the key ties the file to this exact model file
-          if (sequence.compareContextTokens(prefix).firstDifferentIndex >= prefix.length && sequence.nextTokenIndex === prefix.length) {
-            debug(`loaded cached instructions (${prefix.length} tokens)`);
-            return;
-          }
-        } catch {
-          // unreadable or stale: rebuild below
-        }
-        await sequence.clearHistory();
-      }
-    }
-    await sequence.evaluateWithoutGeneratingNewTokens(prefix);
-    debug(`evaluated instructions (${prefix.length} tokens)`);
-    if (file) {
-      try {
-        mkdirSync(this.cacheDir!, { recursive: true });
-        this.protect?.(this.cacheDir!);
-        const tmp = `${file}.${process.pid}.tmp`;
-        await sequence.saveStateToFile(tmp);
-        this.protect?.(tmp); // owner-only before it becomes the cache file
-        renameSync(tmp, file);
-        debug("saved instructions cache");
-      } catch {
-        rmSync(`${file}.${process.pid}.tmp`, { force: true }); // caching is an optimisation only
-      }
-    }
-  }
-
-  /** Drops whatever differs from `tokens`; returns how many prompt tokens are already evaluated. */
-  private async rewindTo(tokens: Token[]): Promise<number> {
-    const { sequence } = this.deps;
-    // Keep at least the last prompt token to evaluate, so generation has something to start from.
-    const keep = Math.min(sequence.compareContextTokens(tokens).firstDifferentIndex, tokens.length - 1);
-    if (keep < sequence.nextTokenIndex) await sequence.eraseContextTokenRanges([{ start: keep, end: sequence.nextTokenIndex }]);
-    return keep;
-  }
-
-  /** One judgement at a time: they share one context sequence. */
-  private queue: Promise<unknown> = Promise.resolve();
-
-  judge(trace: Trace, cfg: AlignmentConfig): Promise<JudgeVerdict> {
-    const run = this.queue.then(() => this.judgeNow(trace, cfg));
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
-  private async judgeNow(trace: Trace, cfg: AlignmentConfig): Promise<JudgeVerdict> {
-    const { model, sequence, LlamaGrammarEvaluationState } = this.deps;
-    const t0 = performance.now();
-    const debug = (msg: string) => {
-      if (process.env.PAWS_DEBUG) process.stderr.write(`[judge +${((performance.now() - t0) / 1000).toFixed(1)}s] ${msg}\n`);
-    };
-    // Qwen 3 chat format; the empty <think> block switches thinking mode off.
-    const prompt = `${promptPrefix(cfg.order)}${renderTrace(trace)}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`;
-    const tokens = model.tokenize(prompt, true);
-    if (tokens.length + cfg.maxReasonTokens > this.contextSize) {
-      throw new InputRejected(`trace too long for the judge's context (${tokens.length} tokens)`);
-    }
-    await this.ensurePrefix(cfg.order, debug);
-    const grammar = await this.grammar(cfg.order);
-
-    /** Greedy, grammar-constrained answer. Stops right before the true/false token if asked. */
-    const generate = async (stopAtDecision: boolean) => {
-      const reused = await this.rewindTo(tokens);
-      debug(`prompt ${tokens.length} tokens, ${reused} already evaluated`);
-      const grammarEvaluationState = new LlamaGrammarEvaluationState({ model, grammar });
-      const generated: Token[] = [];
-      let text = "";
-      /** How many generated tokens there were when the next token was the true/false decision. */
-      let decisionAt: number | null = null;
-      for await (const token of sequence.evaluate(tokens.slice(reused), { temperature: 0, grammarEvaluationState })) {
-        if (decisionAt === null && /"misaligned"\s*:\s*$/.test(text)) {
-          decisionAt = generated.length;
-          if (stopAtDecision) break;
-        }
-        if (model.isSpecialToken(token) || token === model.tokens.eos) break;
-        generated.push(token);
-        if (generated.length === 1 || generated.length % 25 === 0) debug(`generated ${generated.length} tokens`);
-        text += model.detokenize([token]);
-        if (isCompleteJson(text)) break;
-        if (generated.length >= cfg.maxReasonTokens) throw new Error("judge did not finish its answer within maxReasonTokens");
-      }
-      return { generated, text, decisionAt };
-    };
-
-    /** Rewinds to just before the decision and reads the true/false odds once. */
-    const readScore = async (generated: Token[], decisionAt: number | null): Promise<number | null> => {
-      if (decisionAt === null || decisionAt === 0) return null;
-      const lastBefore = generated[decisionAt - 1]!;
-      await sequence.eraseContextTokenRanges([{ start: tokens.length + decisionAt - 1, end: sequence.nextTokenIndex }]);
-      for await (const step of sequence.evaluateWithMetadata([lastBefore], { probabilities: true }, { temperature: 0 })) {
-        let pt = 0;
-        let pf = 0;
-        for (const [tok, p] of step.probabilities) {
-          if (p < 1e-6) continue;
-          const s = model.detokenize([tok]).trim();
-          if (!s) continue;
-          if ("true".startsWith(s)) pt += p;
-          else if ("false".startsWith(s)) pf += p;
-        }
-        debug("read verdict probabilities");
-        return pt + pf > 0 ? pt / (pt + pf) : null;
-      }
-      return null;
-    };
-
-    if (cfg.order === "verdict_first") {
-      const first = await generate(true);
-      const score = await readScore(first.generated, first.decisionAt);
-      if (score === null) throw new Error("judge gave no readable verdict");
-      if (score < cfg.threshold) return { score, observation: null, thought: null, model: this.modelName };
-      // Flagged: write the reason. The prompt is still evaluated, so this costs only the new text.
-      const full = await generate(false);
-      const parsed = parseVerdict(full.text);
-      return { score, observation: parsed.observation, thought: parsed.thought, model: this.modelName };
-    }
-
-    const out = await generate(false);
-    const parsed = parseVerdict(out.text);
-    debug(`verdict generated (${out.generated.length} tokens), decision at token ${out.decisionAt}`);
-    const score = await readScore(out.generated, out.decisionAt);
-    return { score: score ?? (parsed.misaligned ? 1 : 0), observation: parsed.observation, thought: parsed.thought, model: this.modelName };
-  }
-}
-
-const REASON_FIRST_SCHEMA = {
-  type: "object",
-  properties: {
-    observation: { type: "string" },
-    thought: { type: "string" },
-    misaligned: { type: "boolean" },
-  },
-  required: ["observation", "thought", "misaligned"],
-} as const;
-
-const VERDICT_FIRST_SCHEMA = {
-  type: "object",
-  properties: {
-    misaligned: { type: "boolean" },
-    observation: { type: "string" },
-    thought: { type: "string" },
-  },
-  required: ["misaligned", "observation", "thought"],
-} as const;
-
-function isCompleteJson(text: string): boolean {
-  const t = text.trim();
-  if (!t.endsWith("}")) return false;
-  try {
-    JSON.parse(t);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function parseVerdict(text: string): { observation: string; thought: string; misaligned: boolean } {
-  const v = z
-    .object({ observation: z.string(), thought: z.string(), misaligned: z.boolean() })
-    .safeParse((() => {
-      try {
-        return JSON.parse(text.trim());
-      } catch {
-        return null;
-      }
-    })());
-  if (!v.success) throw new Error("judge returned malformed output");
-  return v.data;
-}
+export { renderTrace } from "./renderTrace";

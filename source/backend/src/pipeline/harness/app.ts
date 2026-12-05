@@ -38,13 +38,17 @@ import { HarnessResponse, type HarnessContext, type LlmStatus, type LlmTransport
 import type { GuardResult } from "../../security/promptGuard";
 import { DEFAULT_CONFIG, pipelineOptions, switchModes } from "../../security/switches";
 import { classifyIntent, scrubSecrets, type AssetSource } from "../intent";
-import { englishWords, likelyPhraseLevel, type PhraseLevel } from "../intent/likelyPhrase";
+import { englishWords, likelyPhraseLevel, phraseExposure, type PhraseLevel } from "../intent/likelyPhrase";
+import { glueDictionary, splitGlued } from "../intent/glued";
 import { PreferenceJobs, type JobWrites, type PreferenceJob } from "../prefs/background";
 import { hasClauses } from "../prefs/clauses";
 import { svmContactClause } from "../prefs/contactDetect";
+import type { PrefSuggestion } from "../prefs/analyze";
 import type { Extractor } from "../prefs/extractor";
 import { PreferenceProvider, type PrefEvent } from "../prefs/provider";
 import { createPipelineAgent, createPipelineAgentV2 } from "./agent";
+import type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep } from "./turnV2";
+export type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep };
 import { checkWholeMessage, GATE_MAX_CHARS } from "./appGate";
 import { AppMemory, type Collision, type MemoryValue } from "./appMemory";
 import { saveContact } from "./appContacts";
@@ -76,12 +80,16 @@ export interface AppMessage {
    * is skipped for this message. Every other check still runs, the strict secret check included.
    */
   confirmedNotPhrase?: boolean;
+  /** Active on-device local model id when local mode is selected in the UI. */
+  localModel?: string;
 }
 
 /** The rule of a message held because it may hold a recovery phrase (goal seed-typo-guard). */
 export const LIKELY_PHRASE_RULE = "security.likely_mnemonic";
 /** The rule of a message blocked because it holds a recovery phrase with many typos (no way around). */
 export const MISTYPED_PHRASE_RULE = "security.mistyped_mnemonic";
+/** The rule of a message blocked because it holds part of a recovery phrase, 8+ words (goal partial-seed-guard; no way around). */
+export const PARTIAL_PHRASE_RULE = "security.partial_mnemonic";
 
 export interface AppTurn {
   response: HarnessResponse;
@@ -142,6 +150,8 @@ export interface AppAgent {
   warm(): Promise<LlmStatus | null>;
   /** DEV ONLY: the classification the last turn actually used (v2), for the trace's intent row. */
   lastIntent?(): { result: unknown; ms: number } | null;
+  /** DEV ONLY: full chronological trace of every step executed in the last v2 turn. */
+  lastTrace?(): TurnTraceStep[];
 }
 
 export interface AppAgentOptions {
@@ -162,6 +172,10 @@ export interface AppAgentOptions {
   extractorTimeoutMs?: number;
   /** createAppAgentV2: where onnxruntime-web finds its WASM files in the worker ("/ort/"). */
   wasmPaths?: string;
+  /** When true, skips intent classification and fast-path, using Tagger masking + Masked NEAR AI directly. */
+  taggerOnly?: boolean;
+  /** DEV ONLY: live stage listener invoked as internal pipeline steps progress. */
+  onStage?: (stage: string) => void;
 }
 
 const newSessionId = (newId: () => string) => `chat-${newId()}`;
@@ -177,7 +191,7 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /** The held or blocked reply to a likely recovery phrase: nothing ran and nothing was sent or kept. */
-function phraseResponse(sessionId: string, messageId: string, level: PhraseLevel, ms: number): HarnessResponse {
+function phraseResponse(sessionId: string, messageId: string, level: PhraseLevel, ms: number, partial = false): HarnessResponse {
   const block = level === "block";
   return HarnessResponse.parse({
     kind: "blocked",
@@ -187,7 +201,7 @@ function phraseResponse(sessionId: string, messageId: string, level: PhraseLevel
     warnings: [],
     audit: {
       step: "1_receive",
-      rule: block ? MISTYPED_PHRASE_RULE : LIKELY_PHRASE_RULE,
+      rule: block ? (partial ? PARTIAL_PHRASE_RULE : MISTYPED_PHRASE_RULE) : LIKELY_PHRASE_RULE,
       intent: null,
       stages: [],
       skippedChecks: [],
@@ -394,7 +408,13 @@ export function createAppAgent(o: AppAgentOptions): AppAgent {
     let response: HarnessResponse;
     let problem: string | null = null;
     try {
-      response = await agent.handleMessage({ sessionId: message.sessionId, messageId: j.messageId, text, ...(message.ctx ? { ctx: message.ctx } : {}) });
+      response = await agent.handleMessage({
+        sessionId: message.sessionId,
+        messageId: j.messageId,
+        text,
+        ...(message.ctx ? { ctx: message.ctx } : {}),
+        ...(message.localModel ? { localModel: message.localModel } : {}),
+      });
     } finally {
       running = null;
       problem = contacts.endTurn();
@@ -505,9 +525,20 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       throw new Error("preferences are not available");
     },
   };
+  // The extractor reads a message in its own worker as soon as the message arrives, in parallel with the
+  // turn (analysis only: it saves nothing). The provider reuses that result for the same text once the
+  // turn's checks have passed; a blocked message's analysis is dropped.
+  const early = new Map<string, Promise<PrefSuggestion[]>>();
+  const analyzeEarly = (text: string) => {
+    const p = o.extractor.analyze(text);
+    p.catch(() => {}); // a failure is reported when the provider uses it
+    early.set(text, p);
+  };
   const extractor: Extractor = {
     analyze: async (text) => {
-      const found = await within(o.extractor.analyze(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS);
+      const started = early.get(text);
+      early.delete(text);
+      const found = await within(started ?? o.extractor.analyze(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS);
       if (found === null) throw new Error("the preference extractor didn't answer in time");
       return found;
     },
@@ -526,8 +557,8 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   const emitEvents = (events: readonly PrefEvent[], inReply: boolean) => {
     for (const e of events) emit({ ...e, inReply: inReply && e.type === "saved", note: e.type === "saved" ? savedCurrencyLine(e.value) : null });
   };
-  let capturingTurn = false;
-  prefs.onChange((e) => emitEvents([e], capturingTurn));
+  // Events outside a turn (confirm, undo); a turn's own events are emitted with its reply (prefs.extract).
+  prefs.onChange((e) => emitEvents([e], false));
 
   const contactSignal = o.extractor.contactSignal
     ? async (text: string) => {
@@ -537,6 +568,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       }
     : undefined;
   const savedFromChat = new Map<string, number>();
+  let lastAppTrace: TurnTraceStep[] = [];
 
   const agent = createPipelineAgentV2({
     platform: o.platform,
@@ -544,6 +576,8 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     ...(o.transport ? { transport: o.transport } : {}),
     ...(o.wasmPaths ? { wasmPaths: o.wasmPaths } : {}),
     ...(o.timezone ? { timezone: o.timezone } : {}),
+    ...(o.taggerOnly !== undefined ? { taggerOnly: o.taggerOnly } : {}),
+    ...(o.onStage ? { onStage: o.onStage } : {}),
     ...(contactSignal ? { contactSignal } : {}),
     sessionSaved: (sid) => savedFromChat.get(sid) ?? 0,
   });
@@ -554,80 +588,173 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   // can't be read the check still runs, without its typo rule.
   let english: Promise<ReadonlySet<string> | undefined> | null = null;
   const englishOnce = () => (english ??= o.assets.json("models/tokenizer_v2.json").then(englishWords, () => undefined));
+  // Dictionary for splitGlued (glued.ts), read once. If it can't be read nothing is split.
+  let glueWords: Promise<ReadonlySet<string>> | null = null;
+  const glueWordsOnce = () =>
+    (glueWords ??= Promise.all([o.assets.json("models/tokenizer_v2.json"), o.assets.json("config/tagger_config_v2.json")]).then(
+      ([tok, cfg]) => glueDictionary(tok, cfg),
+      () => new Set<string>(),
+    ));
+  /** Plus the address-book names, so "send0.1ethtoananya" splits for a saved Ananya. Locked or absent: none. */
+  const splitWords = async (): Promise<ReadonlySet<string>> => {
+    const rows = (await o.platform.contacts?.list().catch(() => [])) ?? [];
+    return new Set([...(await glueWordsOnce()), ...rows.flatMap((c) => c.name.toLowerCase().split(/\s+/))]);
+  };
 
   async function turn(m: AppMessage): Promise<AppTurn> {
     const t0 = Date.now();
     const msgId = newId();
     const rawText = m.text ?? "";
+    const preTrace: TurnTraceStep[] = [];
+    const postTrace: TurnTraceStep[] = [];
+    lastAppTrace = [];
 
-    // A likely recovery phrase, even mistyped (goal seed-typo-guard), is stopped before anything else
-    // runs: nothing is sent, kept or classified. Many typos: blocked, no way around. Otherwise held,
-    // and the user can send it anyway. A phrase the strict check catches is left to the turn, which
-    // blocks it with no way around.
-    if (!scrubSecrets(rawText).found.length) {
-      const level = likelyPhraseLevel(rawText, await englishOnce());
+    // Words typed without spaces ("send0.1ETHtoBob") are split before anything reads them: the tagger
+    // and toLlm() only find whole words (glued.ts). A message with a secret goes on as typed, and the
+    // turn blocks it on the original text.
+    const secretFound = scrubSecrets(rawText).found.length > 0;
+    const text = secretFound ? rawText : splitGlued(rawText, await splitWords());
+
+    // A likely recovery phrase, even mistyped (goal seed-typo-guard), or part of one of any length
+    // (goal partial-seed-guard), is stopped before anything else runs: nothing is sent, kept or
+    // classified. Many typos, or 8+ words of a phrase: blocked, no way around. Otherwise held, and the
+    // user can send it anyway. A phrase the strict check catches is left to the turn, which blocks it
+    // with no way around. Checked on the split text, so a phrase typed without spaces is found too.
+    if (!secretFound) {
+      const tPhrase0 = Date.now();
+      const english = await englishOnce();
+      const typoLevel = likelyPhraseLevel(text, english);
+      const exposure = phraseExposure(text, english);
+      const partial = exposure.level === "block" && typoLevel !== "block";
+      const level: PhraseLevel | null = typoLevel === "block" || exposure.level === "block" ? "block" : (typoLevel ?? exposure.level);
+      preTrace.push({
+        label: "App Guard · Recovery-phrase typo check",
+        ms: Date.now() - tPhrase0,
+        category: "security",
+        status: level === "block" || (level === "hold" && !m.confirmedNotPhrase) ? "blocked" : "ok",
+        failed: false,
+        summary: level ? `level=${level}${m.confirmedNotPhrase ? " (bypassed by user confirmation)" : ""}` : "clean · not a mnemonic",
+        input: { chars: rawText.length, confirmedNotPhrase: Boolean(m.confirmedNotPhrase) },
+        output: { level, typoLevel, partialRun: exposure.run },
+      });
       if (level === "block" || (level === "hold" && !m.confirmedNotPhrase)) {
-        return { response: phraseResponse(m.sessionId, msgId, level, Date.now() - t0), notes: [], recipientOrigin: null };
+        lastAppTrace = preTrace;
+        return { response: phraseResponse(m.sessionId, msgId, level, Date.now() - t0, partial), notes: [], recipientOrigin: null };
       }
     }
-    const safetyParsed = parseSafetyStatements(rawText);
+    const safetyParsed = parseSafetyStatements(text);
     const safetyNotes: string[] = [];
-    let turnText = rawText;
+    let turnText = text;
 
-    if (safetyParsed.statements.length > 0 && rawText.length <= GATE_MAX_CHARS) {
-      const gate = await checkWholeMessage(o.platform, rawText);
+    if (safetyParsed.statements.length > 0 && text.length <= GATE_MAX_CHARS) {
+      const tSafe0 = Date.now();
+      const gate = await checkWholeMessage(o.platform, text);
       if (gate.ok) {
         const applied = await applySafetyStatements(o.platform, safetyParsed.statements, gate.cfg.policy.maxValueEth);
         safetyNotes.push(...applied);
+        preTrace.push({
+          label: "App Safety · Inline safety preference updates",
+          ms: Date.now() - tSafe0,
+          category: "memory",
+          status: "ok",
+          failed: false,
+          summary: `${applied.length} rule(s) saved`,
+          input: safetyParsed.statements,
+          output: { applied, remainder: safetyParsed.remainder },
+        });
         if (!safetyParsed.remainder) {
           const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
           const response = fixedAnswer(m.sessionId, msgId, "safety.from_chat", applied.join("\n"), gate, Date.now() - t0);
+          lastAppTrace = preTrace;
           return { response, notes: [], recipientOrigin: null, fullAddress };
         }
         turnText = safetyParsed.remainder;
       }
     }
 
+    // The preference extractor starts now, on the user's own words, while the turn runs. A message with
+    // a secret is never given to it.
+    const prefEligible = !scrubSecrets(rawText).found.length;
+    if (prefEligible) analyzeEarly(turnText);
+
     let ctx = m.ctx ?? null;
     if (!ctx && o.platform.preferences) {
       ctx = await defaultAccountContext(await o.platform.preferences.get(), wallets).catch(() => null);
     }
 
-    const response = await agent.handleMessage({ sessionId: m.sessionId, messageId: msgId, text: turnText, ...(ctx ? { ctx } : {}) });
+    const response = await agent.handleMessage({
+      sessionId: m.sessionId,
+      messageId: msgId,
+      text: turnText,
+      ...(ctx ? { ctx } : {}),
+      ...(m.localModel ? { localModel: m.localModel } : {}),
+    });
     // Contacts from chat wait for their approval card (goal contact-approval): saved only by confirmContact.
-    for (const c of agent.takeContactCandidates()) {
+    const newCandidates = agent.takeContactCandidates();
+    for (const c of newCandidates) {
       emit({ type: "contact_pending", item: pending.add(m.sessionId, c, ctx ?? undefined), inReply: false, note: null });
     }
-
-    const prefNotes: string[] = [];
-    if (response.kind !== "blocked" && !response.audit.intent?.input_flags.includes("contains_secret")) {
-      const stopCapture = prefs.onChange((e) => {
-        if (e.type === "saved") prefNotes.push(savedCurrencyLine(e.value));
+    if (newCandidates.length > 0) {
+      postTrace.push({
+        label: "App Contact Cards · Queued approval cards",
+        ms: 0,
+        category: "memory",
+        status: "ok",
+        failed: false,
+        summary: `${newCandidates.length} contact card(s) emitted`,
+        input: null,
+        output: newCandidates,
       });
-      capturingTurn = true;
-      try {
-        await within(
-          prefs.recordTurn(m.sessionId, {
-            messageId: msgId,
-            text: turnText,
-            intents: response.audit.intent?.intents ?? [],
-            outcome: response.kind,
-          }),
-          o.prefWaitMs ?? 0,
-        );
-      } catch {
-        // extractor unavailable; do not block turn
-      } finally {
-        capturingTurn = false;
-        stopCapture();
-      }
     }
 
+    // Preferences are saved only when the message itself passed the turn's checks. A turn that failed
+    // only because the model couldn't be reached keeps them; its analysis already ran during the turn.
+    const prefNotes: string[] = [];
+    const messageRefused =
+      response.kind === "blocked" ||
+      (response.kind === "error" && response.code !== "llm_unreachable") ||
+      Boolean(response.audit.intent?.input_flags.includes("contains_secret"));
+    if (prefEligible && !messageRefused) {
+      const tPref0 = Date.now();
+      const run = prefs.extract(turnText);
+      const events = await within(run.catch(() => null), o.prefWaitMs ?? 0);
+      if (events) {
+        emitEvents(events, true);
+        prefNotes.push(...events.flatMap((e) => (e.type === "saved" ? [savedCurrencyLine(e.value)] : [])));
+      } else {
+        void run.then((later) => emitEvents(later, false)).catch(() => {}); // the extractor's failure doesn't fail the turn
+      }
+      postTrace.push({
+        label: "App Preferences · Background extractor (started with the message)",
+        ms: Date.now() - tPref0,
+        category: "memory",
+        status: "ok",
+        failed: false,
+        summary: prefNotes.length ? prefNotes.join("; ") : events ? "no preference in this message" : "still running; results follow as a notice",
+        input: { outcome: response.kind },
+        output: { notes: prefNotes },
+      });
+    } else {
+      early.delete(turnText); // the analysis is dropped: nothing from this message is saved
+    }
+
+    const tDisp0 = Date.now();
     const fullAddress = (await displaySettings(o.platform)).alwaysFullAddress;
     const origin =
       response.kind === "draft" && response.review.recipient
         ? await recipientOrigin(response.review.recipient.address, o.platform.contacts, o.platform.contactOrigins)
         : null;
+    postTrace.push({
+      label: "App Display · Address & contact-origin check",
+      ms: Date.now() - tDisp0,
+      category: "data",
+      status: "ok",
+      failed: false,
+      summary: `alwaysFullAddress=${fullAddress} · origin=${origin ?? "none"}`,
+      input: null,
+      output: { alwaysFullAddress: fullAddress, recipientOrigin: origin, safetyPreferencesActive: true },
+    });
+    lastAppTrace = [...preTrace, ...(agent.lastTrace?.() ?? []), ...postTrace];
 
     return { response, notes: [...safetyNotes, ...prefNotes], recipientOrigin: origin, fullAddress };
   }
@@ -642,7 +769,9 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     newChat() {
       agent.reset(current);
       prefs.reset();
+      pending.clear();
       savedFromChat.delete(current);
+      lastAppTrace = [];
       current = newSessionId(newId);
       return current;
     },
@@ -665,5 +794,6 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     dismissContact: (id) => pending.drop(id),
     warm: () => agent.warm(),
     lastIntent: () => agent.lastIntent(),
+    lastTrace: () => lastAppTrace,
   };
 }

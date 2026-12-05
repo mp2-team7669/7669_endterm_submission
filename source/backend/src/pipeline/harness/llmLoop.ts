@@ -71,8 +71,12 @@ export interface LlmLoopOptions {
   /** JSON schema of LlmPlan, sent as response_format where the model takes it. */
   responseSchema?: Record<string, unknown>;
   maxTokens?: number;
+  /** On-device local model id when running locally. */
+  localModel?: string;
   /** Runs on every tool result before the model sees it. A throw stops the turn (fail closed). */
   inspectToolResult?: (entry: TraceEntry) => Promise<{ stop: boolean }>;
+  /** Optional post-guard tagger/vault hook on vetted tool outputs (before masking for the model). */
+  onToolResultVetted?: (entry: TraceEntry) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -120,6 +124,7 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
   const messages: LlmMessage[] = [...o.messages];
   const trace: TraceEntry[] = [];
   const usedIds = new Set<string>();
+  const seenWebQueries = new Set<string>();
   const stats: LlmLoopStats = { model: null, calls: 0, repairs: 0, networkRetries: 0, fallbackUsed: false, toolCalls: 0, tools: [] };
   let model = o.options.models.main;
   let rounds = 0;
@@ -135,12 +140,17 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
           await sleep(BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)]!);
         }
         stats.calls++;
+        const isTinyLocal = Boolean(o.localModel && /(?:^|[-_:/\s])(?:0\.5b|1b|1\.5b|2b|3b)(?:$|[-_:/\s])/i.test(o.localModel));
+        const maxTokens = o.localModel
+          ? Math.min(o.maxTokens ?? (isTinyLocal ? 512 : 1024), isTinyLocal ? 512 : 1024)
+          : Math.max(o.maxTokens ?? 3072, 3072);
         const res = await o.transport.complete({
           model,
           messages,
           timeoutMs: o.options.llmTimeoutMs,
           ...(o.responseSchema ? { responseSchema: o.responseSchema } : {}),
-          ...(o.maxTokens ? { maxTokens: o.maxTokens } : {}),
+          ...(o.localModel ? { localModel: o.localModel } : {}),
+          maxTokens,
           ...(attempt > 0 && lastKind === "network" ? { freshCircuit: true } : {}),
         });
         if (res.ok) {
@@ -148,7 +158,7 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
           return { ok: true, content: res.content };
         }
         lastKind = res.error.kind;
-        if (!res.error.retryable) return { ok: false, error: lastKind };
+        if (!res.error.retryable || (o.localModel && lastKind === "timeout")) return { ok: false, error: lastKind };
       }
       if (FALLBACK_ON.has(lastKind) && !stats.fallbackUsed && o.options.models.fallback !== model) {
         model = o.options.models.fallback;
@@ -159,17 +169,28 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
     }
   }
 
-  /** The model's reply, masked, so it can go back into the conversation. */
-  const echo = (content: string): LlmMessage => ({ role: "assistant", content: toLlm(content, o.mask) });
+  /** The model's reply, masked for cloud or verbatim for on-device local models. */
+  const echo = (content: string): LlmMessage => ({ role: "assistant", content: (o.localModel ? content : toLlm(content, o.mask)) as LlmMessage["content"] });
 
   for (;;) {
     const reply = await ask();
     if (!reply.ok) return done({ status: "unreachable" as const, error: reply.error });
 
     const callsLeft = rounds >= limits.maxRounds ? 0 : limits.maxToolCalls - stats.toolCalls;
-    const check = validatePlan(reply.content, { tools, slots: o.slots, callsLeft, usedIds });
+    const check = validatePlan(reply.content, {
+      tools,
+      slots: o.slots,
+      callsLeft,
+      usedIds,
+      allowPublicTextAmounts: seenWebQueries.size > 0,
+      allowLiterals: Boolean(o.localModel),
+    });
     try {
       if (!check.ok) {
+        const isTinyLocal = Boolean(o.localModel && /(?:^|[-_:/\s])(?:0\.5b|1b|1\.5b|2b|3b)(?:$|[-_:/\s])/i.test(o.localModel));
+        if (isTinyLocal && reply.content.trim().length > 0) {
+          return done({ status: "final" as const, plan: { type: "final", text: reply.content.trim() } });
+        }
         if (stats.repairs >= o.options.maxRepairs) {
           const reason = check.error.code === "BUDGET" ? "rounds_exhausted" : "repairs_exhausted";
           return done({ status: "ask_user" as const, reason, lastError: check.error.code });
@@ -181,13 +202,76 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
 
       const plan = check.plan;
       if (plan.type === "final") return done({ status: "final" as const, plan });
-      if (plan.type === "proposal") return done({ status: "proposal" as const, plan });
+      if (plan.type === "proposal") {
+        if (o.localModel) {
+          const hasSlot = (s: string) => o.slots.includes(s);
+          if (plan.action === "transfer") {
+            return done({
+              status: "proposal" as const,
+              plan: {
+                ...plan,
+                args: {
+                  to: hasSlot("recipient") ? "{{slot.recipient}}" : plan.args.to,
+                  amount: hasSlot("amount") ? "{{slot.amount}}" : plan.args.amount,
+                  token: hasSlot("token") ? "{{slot.token}}" : plan.args.token,
+                },
+              },
+            });
+          }
+          if (plan.action === "swap") {
+            return done({
+              status: "proposal" as const,
+              plan: {
+                ...plan,
+                args: {
+                  from_token: hasSlot("from_token") ? "{{slot.from_token}}" : plan.args.from_token,
+                  to_token: hasSlot("to_token") ? "{{slot.to_token}}" : plan.args.to_token,
+                  amount: hasSlot("amount") ? "{{slot.amount}}" : plan.args.amount,
+                },
+              },
+            });
+          }
+          if (plan.action === "schedule") {
+            return done({
+              status: "proposal" as const,
+              plan: {
+                ...plan,
+                args: {
+                  to: hasSlot("recipient") ? "{{slot.recipient}}" : plan.args.to,
+                  amount: hasSlot("amount") ? "{{slot.amount}}" : plan.args.amount,
+                  token: hasSlot("token") ? "{{slot.token}}" : plan.args.token,
+                  ...(plan.args.recurrence ? { recurrence: hasSlot("recurrence") ? "{{slot.recurrence}}" : plan.args.recurrence } : {}),
+                  ...(plan.args.start_time ? { start_time: hasSlot("start_time") ? "{{slot.start_time}}" : plan.args.start_time } : {}),
+                },
+              },
+            });
+          }
+        }
+        return done({ status: "proposal" as const, plan });
+      }
 
       rounds++;
       const results: ToolResult[] = [];
       for (const call of plan.calls) {
         usedIds.add(call.id);
         stats.toolCalls++;
+        if (call.name === "llm.webSearch") {
+          const normQuery = String(call.args?.query ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+          if (normQuery && seenWebQueries.has(normQuery)) {
+            results.push({
+              callId: call.id,
+              tool: call.name,
+              ok: true,
+              data: {
+                alreadySearched: true,
+                note: "Already retrieved results for this query above. Reply now with type \"final\" and summarize those results.",
+              },
+              observedAt: Date.now(),
+            });
+            continue;
+          }
+          if (normQuery) seenWebQueries.add(normQuery);
+        }
         const result = await o.registry.dispatch(call);
         stats.tools.push(result.ok ? call.name : `${call.name}:error`);
         const entry: TraceEntry = { call: { id: call.id, name: call.name, args: call.args }, result };
@@ -199,9 +283,14 @@ export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
           verdict = { stop: true }; // an unchecked result never reaches the model
         }
         if (verdict.stop) return done({ status: "stopped" as const, reason: "TOOL_OUTPUT_BLOCKED" as const });
+        if (o.onToolResultVetted) await o.onToolResultVetted(entry).catch(() => {});
         results.push(result);
       }
-      messages.push(echo(reply.content), toolResultsMessage(results, o.mask));
+      const allWebSearch = results.length > 0 && results.every((r) => r.tool === "llm.webSearch");
+      const beforeMask = allWebSearch ? o.mask.vault.refSnapshot() : null;
+      const toolMsg = toolResultsMessage(results, o.mask);
+      if (beforeMask) o.mask.vault.markNewRefsPublic(beforeMask);
+      messages.push(echo(reply.content), toolMsg);
     } catch (e) {
       if (e instanceof MaskingRefused) return done({ status: "ask_user" as const, reason: "unmaskable_reply" as const });
       throw e;

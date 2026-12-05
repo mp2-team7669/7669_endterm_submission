@@ -35,6 +35,8 @@ export const HarnessMessage = z.strictObject({
   /** Hard limit against abuse; anything over MAX_MESSAGE_CHARS already gets the fixed reply. */
   text: z.string().max(100_000),
   ctx: HarnessContext.optional(),
+  /** Active on-device local model id when local mode is selected in the UI. */
+  localModel: z.string().min(1).max(128).optional(),
 });
 export type HarnessMessage = z.infer<typeof HarnessMessage>;
 
@@ -72,7 +74,7 @@ const RefArg = z.string().min(1).max(64).describe("a slot reference like {{slot.
 const FinalPlan = z.strictObject({
   type: z.literal("final"),
   /** May contain {{slot.<name>}} refs, rendered by code after the output checks. */
-  text: z.string().min(1).max(4_000),
+  text: z.string().min(1),
 });
 
 export const LlmToolCall = z.strictObject({
@@ -287,11 +289,21 @@ const common = {
   sessionId: z.string().min(1),
   messageId: z.string().min(1),
   /** Plain text for the user. The UI renders it as text, never HTML. */
-  text: z.string().max(8_000),
+  text: z.string(),
   /** Soft issues, shown word for word. */
   warnings: z.array(Issue),
   audit: HarnessAudit,
 };
+
+export const SchedulePrefillSchema = z.strictObject({
+  recipient: ReviewRecipient.nullable(),
+  amount: z.string().nullable(),
+  token: z.string().nullable(),
+  recurrence: z.string().nullable(),
+  startLocal: z.string().nullable(),
+  timezone: z.string().nullable(),
+  maxPayments: z.number().int().positive().nullable().optional(),
+});
 
 export const HarnessResponse = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -307,23 +319,41 @@ export const HarnessResponse = z.discriminatedUnion("kind", [
     kind: z.literal("clarify"),
     /** Slot names still missing (the question asks for all of them at once). */
     missing: z.array(z.string()),
-    /** When ambiguous: the choices offered. */
-    options: z.array(z.strictObject({ intent: Leaf, label: z.string() })).max(3),
+    /** When ambiguous or actionable: the choices offered. `prompt` overrides `label` when clicked. */
+    options: z.array(z.strictObject({ intent: Leaf, label: z.string(), prompt: z.string().optional() })).max(4),
   }),
   z.strictObject({ ...common, kind: z.literal("blocked") }),
   z.strictObject({ ...common, kind: z.literal("draft"), draft: DraftValue, review: ReviewCard }),
   z.strictObject({
     ...common,
+    kind: z.literal("batch_draft"),
+    mode: z.enum(["consecutive", "batch", "mixed"]),
+    items: z.array(
+      z.strictObject({
+        index: z.number().int().positive(),
+        op: z.enum(["send", "swap"]),
+        label: z.string(),
+        review: ReviewCard,
+        draft: DraftValue,
+      }),
+    ),
+    schedules: z
+      .array(
+        z.strictObject({
+          index: z.number().int().positive(),
+          label: z.string(),
+          prefill: SchedulePrefillSchema,
+        }),
+      )
+      .optional(),
+    totalGasEth: z.string().optional(),
+    projectedSummary: z.string().optional(),
+  }),
+  z.strictObject({
+    ...common,
     kind: z.literal("schedule_form"),
     /** Values the user typed, for the schedule form. Limits, fee cap, expiry and PIN are always the user's to set there. */
-    prefill: z.strictObject({
-      recipient: ReviewRecipient.nullable(),
-      amount: z.string().nullable(),
-      token: z.string().nullable(),
-      recurrence: z.string().nullable(),
-      startLocal: z.string().nullable(),
-      timezone: z.string().nullable(),
-    }),
+    prefill: SchedulePrefillSchema,
     /** False until the chat schedule form exists (PLACEHOLDER(schedule-form)). */
     formAvailable: z.boolean(),
   }),
@@ -385,6 +415,7 @@ export interface LlmRequest {
   maxTokens?: number;
   /** Retry after a network error: the sidecar uses a new Tor circuit for this call. */
   freshCircuit?: boolean;
+  localModel?: string;
 }
 
 export const LlmErrorKind = z.enum([
@@ -405,7 +436,7 @@ export const LlmResponse = z.discriminatedUnion("ok", [
   z.strictObject({
     ok: z.literal(true),
     /** The model's raw reply text; parsed and validated by the LLM loop, never trusted. */
-    content: z.string().max(100_000),
+    content: z.string(),
     model: z.string(),
     latencyMs: z.number().nonnegative(),
     usage: z.strictObject({ promptTokens: z.number().int().min(0), completionTokens: z.number().int().min(0) }).optional(),
@@ -427,11 +458,21 @@ export type LlmResponse = z.infer<typeof LlmResponse>;
 export const LlmStatus = z.strictObject({
   tor: z.enum(["ready", "starting", "failed"]),
   keyConfigured: z.boolean(),
+  openRouterKeyConfigured: z.boolean().optional(),
+  /** The last call NEAR AI failed and OpenRouter answered (unattested), with NEAR's error. Shown with the reply. */
+  fallback: z.strictObject({ at: z.number(), kind: LlmErrorKind, reason: z.string().max(300) }).optional(),
   attested: z.record(z.string(), z.strictObject({ ok: z.boolean(), checkedAt: z.number(), detail: z.string().max(300) })),
   /** Web search (Tavily): no key, the last search failed, or available. The sidecar always sets it. */
   webSearch: z.enum(["available", "no_key", "error"]).optional(),
+  activeLocalModel: z.string().nullable().optional(),
 });
 export type LlmStatus = z.infer<typeof LlmStatus>;
+
+/** The note shown with a reply OpenRouter gave in NEAR AI's place. */
+export function fallbackNote(f: NonNullable<LlmStatus["fallback"]>): string {
+  const why = f.kind === "attestation" ? "failed attestation" : "could not be used";
+  return `Answered by OpenRouter, not NEAR AI: no attestation, E2EE or OHTTP for this reply (the masked prompt only). NEAR AI ${why}: ${f.reason}`;
+}
 
 /** One LLM call. Never throws: every failure is an LlmResponse with ok: false. */
 export interface LlmTransport {
@@ -447,7 +488,8 @@ export const LlmRequestWire = z.strictObject({
     .max(64),
   responseSchema: z.record(z.string(), z.unknown()).optional(),
   timeoutMs: z.number().int().min(1_000).max(300_000),
-  maxTokens: z.number().int().min(1).max(32_000).optional(),
+  maxTokens: z.number().int().min(1).optional(),
   freshCircuit: z.boolean().optional(),
+  localModel: z.string().optional(),
 });
 export type LlmRequestWire = z.infer<typeof LlmRequestWire>;

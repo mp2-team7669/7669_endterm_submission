@@ -35,6 +35,11 @@ export const responses = {
   internal: "Something went wrong on my side. Your wallet is unchanged; please try again.",
   toolOutputBlocked: "Some information I looked up looked like an attempt to redirect me, so I stopped. Nothing was prepared or sent.",
   alignmentBlocked: "What I was about to do didn't match your request, so I stopped. Nothing was prepared or sent.",
+  /** An answer built from web or other third-party text, withheld because the local safety check gave no verdict. */
+  alignmentUnavailable: (reason?: string) =>
+    reason === "model_unavailable"
+      ? "I found an answer, but the local safety check that reviews web results isn't installed, so I'm not showing it. Install it with `pnpm harness models pull judge`. Nothing was prepared or sent."
+      : "I found an answer, but the local safety check couldn't review it, so I'm not showing it. Please try again. Nothing was prepared or sent.",
   planMismatch: "The plan I made didn't match exactly what you asked for, so I stopped. Nothing was prepared or sent. Please try again.",
   outputLeak: "I can't show that answer. Could you ask in a different way?",
   policyBlocked: (reason: string) => `I can't prepare that: it's outside your wallet's limits (${reason}).`,

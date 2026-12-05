@@ -23,7 +23,7 @@ import { transactionRoot } from "../wallet/localPaths";
 export interface TorRequestInit {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   signal?: AbortSignal;
   /** Which circuit group: requests under different keys are not linkable to one another. Default "llm". */
   isolationKey?: string;
@@ -189,13 +189,20 @@ async function createTorClient(cacheDir: string): Promise<TorClientLike> {
   };
 }
 
+/** Answers that say this exit is blocked or rate-limited by the service, not that the request is wrong. */
+export const EXIT_REFUSED: ReadonlySet<number> = new Set([403, 429]);
+
 export function createTorFetcher(opts: { cacheDir?: string; create?: (cacheDir: string) => Promise<TorClientLike> } = {}): TorFetcher {
   const create = opts.create ?? createTorClient;
   const cacheDir = opts.cacheDir ?? torCacheDir();
   let client: Promise<TorClientLike> | null = null;
   let state: "starting" | "ready" | "failed" | "closed" = "starting";
   let generation = 0;
+  /** Per isolation key: how many times its circuit was replaced after a failure. */
+  const generations = new Map<string, number>();
   const session = Math.random().toString(36).slice(2, 10);
+  const circuitOf = (key: string) => `paws-${key}-${session}-${generation}-${generations.get(key) ?? 0}`;
+  const replace = (key: string) => generations.set(key, (generations.get(key) ?? 0) + 1);
 
   const get = (): Promise<TorClientLike> => {
     if (state === "closed") return Promise.reject(new Error("Tor client is closed"));
@@ -221,9 +228,18 @@ export function createTorFetcher(opts: { cacheDir?: string; create?: (cacheDir: 
   };
 
   return {
+    // A circuit that fails, or whose exit the service blocks or rate-limits (403, 429), is replaced for
+    // the next request with that key: otherwise one bad exit fails every request for ~10 minutes.
     async fetch(url, { isolationKey = "llm", ...init } = {}) {
       const c = await get();
-      return c.fetch(url, { ...init, anonOptions: { isolationKey: `paws-${isolationKey}-${session}-${generation}` } });
+      try {
+        const response = await c.fetch(url, { ...init, anonOptions: { isolationKey: circuitOf(isolationKey) } });
+        if (EXIT_REFUSED.has(response.status)) replace(isolationKey);
+        return response;
+      } catch (e) {
+        if (!init.signal?.aborted) replace(isolationKey);
+        throw e;
+      }
     },
     freshCircuit() {
       generation++;

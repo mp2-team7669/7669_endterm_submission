@@ -22,7 +22,7 @@ import { logger } from "../../utils/logger";
 import { responses } from "./responses";
 import { platformTransport } from "./transport";
 import { runHarnessTurn, type SafetyWarningInput } from "./turn";
-import { PawsHarnessV2 } from "./turnV2";
+import { PawsHarnessV2, type TurnTraceStep } from "./turnV2";
 
 export interface PipelineAgent {
   /** One message: `{ sessionId, messageId?, text, ctx? }`. Never throws. */
@@ -133,7 +133,9 @@ export function createPipelineAgentV2(opts: {
   timezone?: string;
   contactSignal?: (text: string) => Promise<ContactSignal | null>;
   sessionSaved?: (sessionId: string) => number;
-}): PipelineAgent & { reset(sessionId: string): void; lastIntent(): { result: unknown; ms: number } | null; takeContactCandidates(): ContactCandidate[] } {
+  taggerOnly?: boolean;
+  onStage?: (stage: string) => void;
+}): PipelineAgent & { reset(sessionId: string): void; lastIntent(): { result: unknown; ms: number } | null; lastTrace(): TurnTraceStep[]; takeContactCandidates(): ContactCandidate[] } {
   const remote = opts.platform.llmRemote;
   const transport: LlmTransport =
     opts.transport ??
@@ -144,9 +146,11 @@ export function createPipelineAgentV2(opts: {
   /** Contacts from the last turn, waiting to become approval cards; nothing is saved until Save. */
   let contactCandidates: ContactCandidate[] = [];
   let lastIntentSnapshot: { result: unknown; ms: number } | null = null;
+  let lastTraceSteps: TurnTraceStep[] = [];
   const load = () =>
     (harness ??= PawsHarnessV2.create(opts.assets, {
       zeroLlmReads: true,
+      taggerOnly: opts.taggerOnly ?? opts.transport === undefined,
       ...(opts.wasmPaths ? { wasmPaths: opts.wasmPaths } : {}),
       ...(opts.contactSignal ? { contactSignal: opts.contactSignal } : {}),
       ...(opts.sessionSaved ? { sessionSaved: opts.sessionSaved } : {}),
@@ -161,18 +165,30 @@ export function createPipelineAgentV2(opts: {
       const messageId = (m.success ? m.data.messageId : undefined) ?? globalThis.crypto.randomUUID();
       if (!m.success || !m.data.ctx) return chooseAccountResponse(sessionId, messageId);
       lastIntentSnapshot = null;
+      lastTraceSteps = [];
       contactCandidates = [];
       try {
         const h = await load();
+        const useTaggerOnly = opts.taggerOnly ?? opts.transport === undefined;
         const out = await h.handleTurn(opts.platform, transport, {
           sessionId: m.data.sessionId,
           messageId,
           text: m.data.text,
           ctx: m.data.ctx,
+          ...(m.data.localModel ? { localModel: m.data.localModel } : {}),
           ...(opts.timezone ? { timezone: opts.timezone } : {}),
+          ...(opts.onStage ? { onStage: opts.onStage } : {}),
         });
+        lastTraceSteps = out.trace ?? [];
         lastIntentSnapshot = {
-          result: out.intentResult,
+          result: useTaggerOnly
+            ? {
+                mode: "tagger_only",
+                maskedText: out.diagnostics.maskedPromptPreview,
+                entities: out.intentResult.tagger.entities,
+                tokensOrdered: out.intentResult.tokensOrdered,
+              }
+            : out.intentResult,
           ms: out.response.audit.timingsMs.intent ?? 0,
         };
         contactCandidates = h.data.takeCandidates();
@@ -205,10 +221,16 @@ export function createPipelineAgentV2(opts: {
     },
     reset(sessionId: string) {
       lastIntentSnapshot = null;
+      lastTraceSteps = [];
+      contactCandidates = [];
       void harness?.then((h) => h.resetSession(sessionId)).catch(() => {});
+      void remote?.clearContext?.().catch(() => {});
     },
     lastIntent() {
       return lastIntentSnapshot;
+    },
+    lastTrace() {
+      return lastTraceSteps;
     },
     /** The contacts the last turn wants saved: each becomes an approval card (goal contact-approval). */
     takeContactCandidates() {

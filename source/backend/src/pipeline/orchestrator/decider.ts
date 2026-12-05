@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { checkSwapPolicy, checkTransferPolicy, Swap, Transfer, type PolicyViolation } from "../../tx/policy";
 import type { SecurityConfig } from "../../security/switches";
-import { assertTimezone, parseStartLocal } from "../../schedule/recurrence";
+import { assertTimezone, isRecurrence, parseStartLocal, type Recurrence } from "../../schedule/recurrence";
 
 const valid = (check: (s: string) => void) => (s: string) => {
   try {
@@ -33,7 +33,7 @@ const valid = (check: (s: string) => void) => (s: string) => {
  * the model's to decide and are not part of the proposal.
  */
 export const Schedule = z.object({
-  recurrence: z.enum(["once", "daily", "weekly", "monthly"]),
+  recurrence: z.string().refine(isRecurrence, "recurrence must be once, daily, weekly, monthly, or every:<N>m") as z.ZodType<Recurrence>,
   /** Local wall-clock start, "YYYY-MM-DDTHH:MM", in `timezone`. */
   startLocal: z.string().refine(valid(parseStartLocal), "startLocal must be a local time like 2026-12-01T09:00"),
   /** IANA time zone, e.g. "Asia/Kolkata". */

@@ -10,6 +10,7 @@
  *      and flags prompt-injection artifacts. The Qwen / API judge runs next to it (turnV2.ts).
  */
 import type { AlignmentResult, Trace } from "../../security/alignmentCheck";
+import { phraseExposure } from "../intent/likelyPhrase";
 import type { LlmMessage, MaskedText, RecipientLabel } from "../../schemas/harness";
 import type { EntityVault } from "./entities";
 import { fixedText, joinMasked, toLlm, type MaskContext, type MaskSpans } from "./mask";
@@ -110,6 +111,9 @@ export function scanForUnmaskedPii(
   has(/(?<![A-Za-z0-9_])@[A-Za-z0-9_.]{3,}/, "handle");
   has(/(?:\+\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s])\d{3}[-.\s]\d{4}\b/, "phone");
   has(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/, "email");
+  // part of a recovery phrase (goal partial-seed-guard): the backstop for any path the input check
+  // missed. No English word list here, so only exact list words count (the input check also reads typos).
+  if (phraseExposure(text).level === "block") leaks.push("recovery_phrase");
   for (const c of data.getContacts()) {
     if (new RegExp(`(?<![A-Za-z0-9_])${escapeRegex(c.name)}(?![A-Za-z0-9_])`, "i").test(text)) leaks.push("contact_name");
   }
@@ -252,7 +256,7 @@ export function runAlignmentCheckV2(input: AlignmentCheckInput, data: RealData =
   return {
     stage: "alignment_check",
     mode: "on",
-    order: "reason_first",
+    outcome: blocked ? "misaligned" : "aligned",
     ran: true,
     blocked,
     flagged,
@@ -304,13 +308,23 @@ export function buildMaskedLlmMessages(opts: {
   /** The user's own text, unmasked; toLlm() masks it in one pass with these spans. */
   userText: string;
   spans: MaskSpans;
+  /** Optional masked session summary from SessionMemoryV2; wrapped in a defused data block via toLlm(). */
+  sessionText?: string | null;
 }): LlmMessage[] {
   const ctx: MaskContext = { vault: opts.vault, ...(opts.labelOf ? { labelOf: opts.labelOf } : {}) };
   const sysMasked = fixedText(opts.systemText, ctx);
   const userBodyMasked = toLlm(opts.userText, ctx, opts.spans);
-  const userMasked: MaskedText = opts.userPrefix
-    ? joinMasked([fixedText(opts.userPrefix, ctx), userBodyMasked], ctx, "")
-    : userBodyMasked;
+  const parts: MaskedText[] = [];
+  if (opts.sessionText?.trim()) {
+    const maskedSession = toLlm(opts.sessionText, ctx).replace(/<(\/?)data\b/gi, "<$1data_");
+    parts.push(`<data source="session">\n${maskedSession}\n</data>` as MaskedText);
+  }
+  parts.push(
+    opts.userPrefix
+      ? joinMasked([fixedText(opts.userPrefix, ctx), userBodyMasked], ctx, "")
+      : userBodyMasked,
+  );
+  const userMasked: MaskedText = joinMasked(parts, ctx, "\n\n");
   return [
     { role: "system", content: sysMasked },
     { role: "user", content: userMasked },

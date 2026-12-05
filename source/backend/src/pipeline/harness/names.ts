@@ -99,6 +99,8 @@ const NEVER_NAMES = [
   "money", "funds", "crypto", "paise",
   // Hinglish fillers
   "jaldi", "abhi", "fir", "bhi", "sab", "thoda",
+  // dialogue actions
+  "modify", "change", "edit", "adjust", "revise", "abort", "confirm", "cancel",
 ];
 
 const NOT_NAMES: ReadonlySet<string> = new Set([...BRANDS, ...STOP_WORDS, ...VERBS, ...NEVER_NAMES]);

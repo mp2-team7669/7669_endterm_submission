@@ -3,7 +3,8 @@
  * NEAR AI Cloud chat completions over Tor (docs/tasks/harness-pipeline.md WP4). Node only: runs in
  * the sidecar, the only process that holds NEARAI_API_KEY.
  *
- *   POST {base}/chat/completions   Authorization: Bearer <key>   (OpenAI-compatible)
+ *   POST {origin}/ohttp   content-type: message/ohttp-req   (RFC 9458; inside: POST {base}/chat/completions,
+ *                         Authorization: Bearer <key>, OpenAI-compatible)
  *
  * - Nothing is sent before the model's attestation check passed (attest.ts: DCAP-verified TDX quotes of the gateway
  *   and the model plus the binding checks), re-checked every ATTESTATION_TTL_MS. A failed check -> error
@@ -11,8 +12,14 @@
  * - Every message content is encrypted (e2ee.ts, NEAR E2EE v2) to the ATTESTED model key, which is pinned
  *   (X-Model-Pub-Key): an honest gateway answers 421 rather than routing elsewhere. The reply is decrypted with a
  *   fresh per-request key; one that doesn't decrypt is refused ("attestation"). Protects against passive readers only:
- *   an active gateway or TLS front can swap X-Client-Pub-Key or inject messages (PLACEHOLDER(e2ee-v3)). No plaintext
- *   fallback.
+ *   an active gateway can swap X-Client-Pub-Key or inject messages (PLACEHOLDER(e2ee-v3)). No plaintext fallback.
+ * - The whole request (path, headers incl. the API key, body) travels as Oblivious HTTP (ohttp.ts) to the ATTESTED
+ *   gateway key config; a missing or failing OHTTP path sends nothing. Nothing without genuine TEE hardware between
+ *   us and the gateway can read or change it; the measurements are pinned (pins.ts), but a front running NEAR's exact
+ *   composes on its own TDX hardware passes (NEAR's KMS allows any device, TODO(security)). A front can still add an
+ *   outer Authorization (NEAR lets it override ours) or replay a request.
+ * - Every reply's signature (signature.ts) must verify with the attested model key over exactly the body we sent and
+ *   the bytes we received, else it is not used ("attestation"); fetched through the same OHTTP path.
  * - 421 (the pinned key is no longer served): re-attest (at most once a minute per model) and resend once.
  * - Every message is scanned once more (mask.ts scanLeftovers): the MaskedText brand does not survive
  *   the bridge, so the sidecar refuses unmasked text itself ("refused_unmasked").
@@ -31,8 +38,11 @@ import { scanLeftovers } from "../pipeline/harness/mask";
 import type { LlmErrorKind, LlmRequestWire, LlmResponse } from "../schemas/harness";
 import { DEFAULT_ACCEPTED_TCB } from "../security/switches";
 import { attestModel, type AttestationResult } from "./attest";
+import type { AttestationPins } from "./pinSchema";
 import { IntelCollateral } from "./dcap";
 import { E2eeFailure, encryptTo, newClientKey, type ClientKey } from "./e2ee";
+import { bhttpRequest, bhttpResponse, encapsulate, OhttpFailure } from "./ohttp";
+import { replySignatureProblem } from "./signature";
 import type { TorFetcher } from "./tor";
 import { logger } from "../utils/logger";
 
@@ -41,6 +51,19 @@ export const NEAR_BASE_URL = "https://cloud-api.near.ai/v1";
 export const ATTESTATION_TTL_MS = 60 * 60 * 1000;
 /** After a 421, a model is re-attested at most this often (llmLoop retries `unavailable`). */
 export const REATTEST_AFTER_421_MS = 60 * 1000;
+/** A reply's signature is cached by the proxy that served it; another replica answers 404. */
+export const SIGNATURE_TRIES = 3;
+/** Each signature request's timeout (it is small; a stuck one shouldn't cost the whole LLM timeout three times). */
+export const SIGNATURE_TIMEOUT_MS = 20_000;
+
+/** JSON from a reply body, or null. */
+function parseJson(bytes: Buffer): unknown {
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
 
 const Completion = z.looseObject({
   id: z.string().optional(),
@@ -75,6 +98,8 @@ export interface NearClientOptions {
   now?: () => number;
   /** attestation.acceptedTcb from paws.security.json, read on each check; unset -> DEFAULT_ACCEPTED_TCB. */
   acceptedTcb?: (() => readonly TcbStatus[] | undefined) | undefined;
+  /** attestation.pins from paws.security.json; none = nothing passes. */
+  pins?: (() => AttestationPins | undefined) | undefined;
   /** For tests: replaces the whole attestation check. */
   attest?: (model: string) => Promise<AttestationResult>;
   /** For tests: the attestation nonce (a recorded report is bound to its own nonce). */
@@ -130,6 +155,7 @@ export class NearClient {
           now: this.now,
           collateral: this.collateral,
           acceptedTcb: this.opts.acceptedTcb?.() ?? DEFAULT_ACCEPTED_TCB,
+          pins: this.opts.pins?.(),
           ...(nonce ? { nonce } : {}),
         });
       p = (this.opts.attest ?? check)(model);
@@ -166,8 +192,8 @@ export class NearClient {
       a.transient ? fail("network", `the attestation report could not be fetched: ${a.detail}`, true) : fail("attestation", `model attestation failed: ${a.detail}`, false);
     if (!att.ok) return refused(att);
     // attestModel sets modelKey on every passed check; without one nothing can be encrypted, so nothing is sent.
-    if (!att.modelKey) return fail("attestation", "no attested model key to encrypt to", false);
-    let pinned = att.modelKey;
+    if (!att.modelKey || !att.gatewayOhttpKeyConfig) return fail("attestation", "no attested model key or OHTTP key config", false);
+    let pinned = { modelKey: att.modelKey, ohttp: att.gatewayOhttpKeyConfig };
 
     // One encrypted request; a 421 (the pinned key is no longer served) re-attests at most once a minute and resends once.
     const send = async (withFormat: boolean) => {
@@ -178,8 +204,8 @@ export class NearClient {
       this.reattestedAt.set(req.model, this.now());
       this.attestations.delete(req.model);
       const again = await this.attestation(req.model);
-      if (!again.ok || !again.modelKey) return { kind: "refused" as const, att: { ...again, ok: false } };
-      pinned = again.modelKey;
+      if (!again.ok || !again.modelKey || !again.gatewayOhttpKeyConfig) return { kind: "refused" as const, att: { ...again, ok: false } };
+      pinned = { modelKey: again.modelKey, ohttp: again.gatewayOhttpKeyConfig };
       return this.post(req, key, withFormat, pinned);
     };
 
@@ -194,63 +220,82 @@ export class NearClient {
     }
     if (res.kind === "refused") return refused(res.att);
     if (res.kind === "unsealable") return fail("attestation", "the attested model key can't be encrypted to", false);
+    if (res.kind === "ohttp") {
+      // The OHTTP layer failed; the gateway config is shared by every model, so every cached check is dropped.
+      if (res.outcome === "attestation") this.attestations.clear();
+      return fail(res.outcome, res.detail, res.outcome === "unavailable", res.status);
+    }
     if (res.kind === "error") {
       return res.timeout ? fail("timeout", "no reply in time", true) : fail("network", `network error over Tor (${res.name})`, true);
     }
 
-    const { response: r, body } = res;
-    if (r.ok && useFormat) this.setFormatMode(req.model, "json_schema");
-    if (!r.ok) {
+    const { status, body } = res;
+    const ok = status >= 200 && status < 300;
+    if (ok && useFormat) this.setFormatMode(req.model, "json_schema");
+    if (!ok) {
       const type = ApiError.safeParse(body).data?.error.type ?? null;
-      const what = `HTTP ${r.status}${type ? ` ${type}` : ""}`;
-      if (r.status === 401 || r.status === 403) return fail("auth", `the API key was refused (${what})`, false, r.status);
-      if (r.status === 402) return fail("quota", `no credits left on the API key (${what})`, false, r.status);
-      if (r.status === 421) return fail("unavailable", `the attested model key is no longer served (${what})`, true, r.status);
-      if (r.status === 429) {
+      const what = `HTTP ${status}${type ? ` ${type}` : ""}`;
+      if (status === 401 || status === 403) return fail("auth", `the API key was refused, or replaced in transit (${what})`, false, status);
+      if (status === 402) return fail("quota", `no credits left on the API key (${what})`, false, status);
+      if (status === 421) return fail("unavailable", `the attested model key is no longer served (${what})`, true, status);
+      if (status === 429) {
         return type === "service_overloaded"
-          ? fail("unavailable", `the model is overloaded (${what})`, true, r.status)
-          : fail("rate_limited", `rate limited (${what})`, true, r.status);
+          ? fail("unavailable", `the model is overloaded (${what})`, true, status)
+          : fail("rate_limited", `rate limited (${what})`, true, status);
       }
-      if (r.status >= 500) return fail("unavailable", `the model service failed (${what})`, true, r.status);
-      return fail("bad_request", `the request was refused (${what})`, false, r.status);
+      if (status >= 500) return fail("unavailable", `the model service failed (${what})`, true, status);
+      return fail("bad_request", `the request was refused (${what})`, false, status);
     }
 
-    const parsed = Completion.safeParse(body);
-    const sealed = parsed.success ? parsed.data.choices[0]!.message.content : undefined;
-    if (typeof sealed !== "string" || sealed === "") return fail("unavailable", "the model returned no text", true, r.status);
+    const reply = Completion.safeParse(body).data;
+    const sealed = reply?.choices[0]!.message.content;
+    if (!reply || typeof sealed !== "string" || sealed === "") return fail("unavailable", "the model returned no text", true, status);
     let content: string;
     try {
       content = res.client.open(sealed);
     } catch {
       // Not encrypted to our key (or tampered with): nothing usable, and the cached check is dropped.
       this.attestations.delete(req.model);
-      return fail("attestation", "the reply failed decryption (not encrypted to our per-request key)", false, r.status);
+      return fail("attestation", "the reply failed decryption (not encrypted to our per-request key)", false, status);
+    }
+    // Only a reply signed by the attested model key, over exactly what we sent and received, is used.
+    const unsigned = reply.id ? await this.signatureProblem(req, key, pinned, reply.id, res.sent, res.bytes) : { invalid: false, why: "the reply has no id to fetch its signature by" };
+    if (unsigned) {
+      // A signature that doesn't verify means the cached key is wrong: drop the check, as for a reply that won't decrypt.
+      if (unsigned.invalid) this.attestations.delete(req.model);
+      logger.warn(`[llm] ${req.model}: reply refused: ${unsigned.why}`);
+      return fail("attestation", unsigned.why, false, status);
     }
     return {
       ok: true,
-      content: content.slice(0, 100_000),
-      model: parsed.data!.model ?? req.model,
+      content,
+      model: reply.model ?? req.model,
       latencyMs: Math.round(performance.now() - t0),
-      ...(parsed.data!.usage
-        ? { usage: { promptTokens: parsed.data!.usage.prompt_tokens, completionTokens: parsed.data!.usage.completion_tokens } }
+      ...(reply.usage
+        ? { usage: { promptTokens: reply.usage.prompt_tokens, completionTokens: reply.usage.completion_tokens } }
         : {}),
     };
   }
 
-  /** One request, its message contents encrypted to the attested model key, with a fresh client key for the reply. */
+  /**
+   * One request: message contents encrypted to the attested model key (E2EE, with a fresh client key for the reply),
+   * the whole request then sent as Oblivious HTTP to the attested gateway key config (a fresh encapsulation each call).
+   * `sent` and the reply's `bytes` are what the reply's signature covers.
+   */
   private async post(
     req: LlmRequestWire,
     key: string,
     withFormat: boolean,
-    modelKey: string,
+    pinned: { modelKey: string; ohttp: string },
   ): Promise<
-    | { kind: "response"; response: Response; status: number; body: unknown; client: ClientKey }
+    | { kind: "response"; status: number; body: unknown; bytes: Buffer; sent: Buffer; client: ClientKey }
     | { kind: "error"; timeout: boolean; name: string }
     | { kind: "unsealable" }
+    | { kind: "ohttp"; outcome: "attestation" | "unavailable" | "bad_request"; detail: string; status?: number }
   > {
     let messages: { role: string; content: string }[];
     try {
-      messages = req.messages.map((m) => ({ role: m.role, content: encryptTo(modelKey, m.content) }));
+      messages = req.messages.map((m) => ({ role: m.role, content: encryptTo(pinned.modelKey, m.content) }));
     } catch (e) {
       if (e instanceof E2eeFailure) return { kind: "unsealable" };
       throw e;
@@ -264,33 +309,111 @@ export class NearClient {
       ...(req.maxTokens ? { max_completion_tokens: req.maxTokens } : {}),
       ...(withFormat ? { response_format: { type: "json_schema", json_schema: { name: "paws_plan", strict: false, schema: req.responseSchema } } } : {}),
     };
+    const sent = Buffer.from(JSON.stringify(body), "utf8");
+    const headers = {
+      "content-type": "application/json",
+      "x-no-aliasing": "true",
+      "x-signing-algo": "ed25519",
+      "x-client-pub-key": client.publicHex,
+      "x-model-pub-key": pinned.modelKey,
+      "x-encryption-version": "2",
+      "x-encrypt-all-fields": "true",
+    };
+    const r = await this.sealed("POST", "/chat/completions", headers, sent, key, pinned.ohttp, req.timeoutMs);
+    if (r.kind !== "response") return r;
+    return { kind: "response", status: r.status, body: parseJson(r.bytes), bytes: r.bytes, sent, client };
+  }
+
+  /** One request inside Oblivious HTTP to the attested gateway key config; the API key travels inside. */
+  private async sealed(
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    content: Buffer,
+    key: string,
+    ohttpConfig: string,
+    timeoutMs: number,
+  ): Promise<
+    | { kind: "response"; status: number; bytes: Buffer }
+    | { kind: "error"; timeout: boolean; name: string }
+    | { kind: "ohttp"; outcome: "attestation" | "unavailable" | "bad_request"; detail: string; status?: number }
+  > {
+    const base = new URL(this.baseUrl);
+    const inner = bhttpRequest(method, base.host, `${base.pathname}${path}`, { authorization: `Bearer ${key}`, accept: "application/json", ...headers }, content);
+    let sealed: ReturnType<typeof encapsulate>;
     try {
-      const response = await this.opts.tor.fetch(`${this.baseUrl}/chat/completions`, {
+      sealed = encapsulate(ohttpConfig, inner);
+    } catch (e) {
+      if (e instanceof OhttpFailure) return { kind: "ohttp", outcome: "attestation", detail: "the attested OHTTP key config can't be encrypted to" };
+      throw e;
+    }
+    let status: number;
+    let contentType: string;
+    let bytes: Buffer;
+    try {
+      const response = await this.opts.tor.fetch(`${base.origin}/ohttp`, {
         method: "POST",
-        headers: {
-          authorization: `Bearer ${key}`,
-          "content-type": "application/json",
-          accept: "application/json",
-          "x-no-aliasing": "true",
-          "x-signing-algo": "ed25519",
-          "x-client-pub-key": client.publicHex,
-          "x-model-pub-key": modelKey,
-          "x-encryption-version": "2",
-          "x-encrypt-all-fields": "true",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(req.timeoutMs),
+        headers: { "content-type": "message/ohttp-req" },
+        body: sealed.body,
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      let parsedBody: unknown;
-      try {
-        parsedBody = await response.json();
-      } catch {
-        parsedBody = null;
-      }
-      return { kind: "response", response, status: response.status, body: parsedBody, client };
+      status = response.status;
+      contentType = response.headers.get("content-type") ?? "";
+      bytes = Buffer.from(await response.arrayBuffer());
     } catch (e) {
       const name = e instanceof Error ? e.name : "Error";
       return { kind: "error", timeout: name === "TimeoutError" || name === "AbortError", name: name.replace(/[^\w]/g, "").slice(0, 40) };
     }
+
+    if (status === 200 && contentType.startsWith("message/ohttp-res")) {
+      let res: ReturnType<typeof bhttpResponse>;
+      try {
+        res = bhttpResponse(sealed.open(bytes));
+      } catch (e) {
+        if (!(e instanceof OhttpFailure)) throw e;
+        return { kind: "ohttp", outcome: "attestation", detail: "the reply failed OHTTP decryption (not from the attested gateway)", status };
+      }
+      return { kind: "response", status: res.status, bytes: res.content };
+    }
+    if (status === 429 || status >= 500) return { kind: "ohttp", outcome: "unavailable", detail: `the OHTTP gateway failed (HTTP ${status})`, status };
+    // NEAR's words for a request it couldn't decode after decrypting it: our encoding bug, not an attack.
+    if (status === 400 && bytes.toString("utf8").includes("Invalid Binary HTTP request")) {
+      return { kind: "ohttp", outcome: "bad_request", detail: "the OHTTP gateway could not decode our request (HTTP 400)", status };
+    }
+    return { kind: "ohttp", outcome: "attestation", detail: `the OHTTP request was refused (HTTP ${status}): the gateway may no longer hold the attested key`, status };
   }
+
+  /**
+   * The reply's signature (signature.ts), fetched through the same attested OHTTP path. null when it verifies with
+   * the attested model key over exactly what we sent and received; `invalid` when what came back is wrong (the cached
+   * check is then dropped) rather than missing. The signature lives in the serving proxy's memory, so another replica
+   * can answer 404: a 404, a 5xx or a network error is asked again, up to SIGNATURE_TRIES times.
+   */
+  private async signatureProblem(
+    req: LlmRequestWire,
+    key: string,
+    pinned: { modelKey: string; ohttp: string },
+    chatId: string,
+    sent: Buffer,
+    received: Buffer,
+  ): Promise<{ invalid: boolean; why: string } | null> {
+    const path = `/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(req.model)}&signing_algo=ed25519`;
+    let why = "the reply's signature could not be fetched";
+    for (let i = 0; i < SIGNATURE_TRIES; i++) {
+      const r = await this.sealed("GET", path, {}, Buffer.alloc(0), key, pinned.ohttp, Math.min(req.timeoutMs, SIGNATURE_TIMEOUT_MS));
+      if (r.kind === "ohttp" && r.outcome === "attestation") {
+        this.attestations.clear(); // the gateway config is shared by every model
+        return { invalid: true, why: r.detail };
+      }
+      if (r.kind === "response" && r.status === 200) {
+        const problem = replySignatureProblem(parseJson(r.bytes), { model: req.model, request: sent, response: received, modelKey: pinned.modelKey });
+        return problem ? { invalid: true, why: problem } : null;
+      }
+      why = r.kind === "error" ? `the reply's signature could not be fetched (${r.name})` : `the reply's signature was not served (HTTP ${r.status ?? "?"})`;
+      const again = r.kind === "error" || r.status === 404 || (r.status ?? 0) >= 500;
+      if (!again) break;
+    }
+    return { invalid: false, why };
+  }
+
 }

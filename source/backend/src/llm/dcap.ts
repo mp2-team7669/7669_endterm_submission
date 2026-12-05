@@ -48,6 +48,10 @@ export interface VerifiedTd {
   reportData: Buffer;
   tdAttributes: Buffer;
   mrConfigId: Buffer;
+  mrTd: Buffer;
+  rtmr0: Buffer;
+  rtmr1: Buffer;
+  rtmr2: Buffer;
   rtmr3: Buffer;
 }
 
@@ -71,6 +75,10 @@ export function verifyQuote(quote: Uint8Array, collateral: Collateral, nowSecs: 
     reportData: Buffer.from(td.reportData),
     tdAttributes: Buffer.from(td.tdAttributes),
     mrConfigId: Buffer.from(td.mrConfigId),
+    mrTd: Buffer.from(td.mrTd),
+    rtmr0: Buffer.from(td.rtMr0),
+    rtmr1: Buffer.from(td.rtMr1),
+    rtmr2: Buffer.from(td.rtMr2),
     rtmr3: Buffer.from(td.rtMr3),
   };
 }

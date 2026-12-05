@@ -17,16 +17,23 @@ export interface HarnessDecisionInput {
 }
 
 export function decideHarness(input: HarnessDecisionInput): Decision {
-  return decide(
-    DeciderInput.parse({
-      security: {
-        promptGuardBlocked: false, // a blocked prompt never gets this far
-        toolOutputGuardBlocked: input.toolOutputGuardBlocked ?? false,
-        alignmentBlocked: input.alignmentBlocked ?? false,
-      },
-      llm: { attempts: 1, outputValid: true }, // repairs happened in the LLM loop
-      proposal: input.proposal,
-    }),
-    input.cfg,
-  );
+  const parsed = DeciderInput.safeParse({
+    security: {
+      promptGuardBlocked: false, // a blocked prompt never gets this far
+      toolOutputGuardBlocked: input.toolOutputGuardBlocked ?? false,
+      alignmentBlocked: input.alignmentBlocked ?? false,
+    },
+    llm: { attempts: 1, outputValid: true }, // repairs happened in the LLM loop
+    proposal: input.proposal,
+  });
+  if (!parsed.success) {
+    return {
+      stage: "decider",
+      action: "block",
+      rule: "proposal.invalid",
+      reason: parsed.error.issues[0]?.message ?? "The proposed action is invalid.",
+      policy: { ran: false, violations: [] },
+    };
+  }
+  return decide(parsed.data, input.cfg);
 }

@@ -53,6 +53,10 @@ export interface PlanContext {
   callsLeft: number;
   /** Ids already used on this turn (ids must be unique). */
   usedIds?: ReadonlySet<string>;
+  /** When true (public web search results were used), final explanatory text may cite public dollar/token amounts. */
+  allowPublicTextAmounts?: boolean;
+  /** When true (on-device local model), literal values in proposals/tools/text are allowed without slot-ref masking. */
+  allowLiterals?: boolean;
 }
 
 export type PlanCheck = { ok: true; plan: LlmPlan } | { ok: false; error: PlanError };
@@ -167,10 +171,10 @@ function leaves(value: unknown, path: string, out: { path: string; value: string
 /** Tool-arg keys come from the model; only plain short names are echoed. */
 const safeKey = (k: string) => (/^[a-z_]{1,24}$/.test(k) ? k : "?");
 
-function literalIn(text: string, wholeIsAmount: boolean): boolean {
+function literalIn(text: string, wholeIsAmount: boolean, checkTextAmounts = true): boolean {
   if (isRef(text.trim())) return false;
   const bare = text.replace(SLOT_REF_IN_TEXT, " ");
-  return LITERAL_ADDRESS.test(bare) || /0x[0-9a-fA-F]{64}/.test(bare) || LITERAL_ENS.test(bare) || (wholeIsAmount ? LITERAL_AMOUNT_STRING.test(bare) : AMOUNT_IN_TEXT.test(bare));
+  return LITERAL_ADDRESS.test(bare) || /0x[0-9a-fA-F]{64}/.test(bare) || LITERAL_ENS.test(bare) || (wholeIsAmount ? LITERAL_AMOUNT_STRING.test(bare) : checkTextAmounts && AMOUNT_IN_TEXT.test(bare));
 }
 
 function unknownRefIn(text: string, slots: readonly string[]): boolean {
@@ -201,10 +205,13 @@ export function validatePlan(raw: string, ctx: PlanContext): PlanCheck {
 
   // 4 then 5
   const fields = fieldsOf(plan);
-  for (const f of fields) {
-    if (typeof f.value === "number") return { ok: false, error: { code: "LITERAL_VALUE", path: f.path } };
-    if (f.refOnly ? !isRef(f.value) : literalIn(f.value, f.wholeIsAmount)) {
-      return { ok: false, error: { code: "LITERAL_VALUE", path: f.path } };
+  if (!ctx.allowLiterals) {
+    for (const f of fields) {
+      if (typeof f.value === "number") return { ok: false, error: { code: "LITERAL_VALUE", path: f.path } };
+      const checkTextAmounts = !(plan.type === "final" && f.path === "text" && ctx.allowPublicTextAmounts);
+      if (f.refOnly ? !isRef(f.value) : literalIn(f.value, f.wholeIsAmount, checkTextAmounts)) {
+        return { ok: false, error: { code: "LITERAL_VALUE", path: f.path } };
+      }
     }
   }
   for (const f of fields) {

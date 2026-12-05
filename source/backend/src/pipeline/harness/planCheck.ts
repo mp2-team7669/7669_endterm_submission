@@ -13,6 +13,7 @@
  * the chain from config. So the existing decider and prepareDraft run unchanged.
  */
 import { ACTION_INTENT, SLOT_REF, type ProposalPlan } from "../../schemas/harness";
+import { parseRecurrenceText, parseStartLocal } from "../../schedule/recurrence";
 import type { Leaf } from "../../schemas/intent";
 import type { ActionProposal, Schedule } from "../orchestrator/decider";
 import type { EntityVault } from "./entities";
@@ -111,9 +112,14 @@ export function planCheck(input: PlanCheckInput): PlanCheckResult {
 
 /** The decider's Schedule from the user's words, when they fit its shape; the form asks for the rest. */
 function scheduleFrom(recurrence: string | undefined, start: string | undefined, timezone: string | undefined): Schedule | undefined {
-  const r = (recurrence ?? "").toLowerCase();
-  const rec = /\bdaily|every\s*day\b/.test(r) ? "daily" : /\bweekly|every\s*week\b/.test(r) ? "weekly" : /\bmonthly|every\s*month\b/.test(r) ? "monthly" : recurrence ? null : "once";
+  const rec = recurrence ? parseRecurrenceText(recurrence) : "once";
   const iso = /^(\d{4}-\d{2}-\d{2})(?:[ t](\d{2}:\d{2}))?$/i.exec((start ?? "").trim());
   if (!rec || !iso || !timezone) return undefined;
-  return { recurrence: rec, startLocal: `${iso[1]}T${iso[2] ?? "09:00"}`, timezone };
+  const startLocal = `${iso[1]}T${iso[2] ?? "09:00"}`;
+  try {
+    parseStartLocal(startLocal);
+  } catch {
+    return undefined;
+  }
+  return { recurrence: rec, startLocal, timezone };
 }

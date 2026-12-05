@@ -56,7 +56,7 @@ export interface MemoryAnnotations {
 }
 
 const EMPTY: MemorySnapshot = { turns: [], mentions: [] };
-const outcomeOf = (r: HarnessResponse): SessionOutcome => r.kind;
+const outcomeOf = (r: HarnessResponse): SessionOutcome => (r.kind === "batch_draft" ? "draft" : r.kind);
 const LOCKED = /\blocked\b/i;
 
 const list = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);

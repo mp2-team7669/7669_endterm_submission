@@ -104,6 +104,8 @@ const ADD_PATTERNS: AddPattern[] = [
   { re: new RegExp(`${LEAD}(?:save|add|store)\\s+${CONTACT_WORD}${NAME}\\s+(?:as|with|at|=|:)\\s*(?:(?:the\\s+)?(?:wallet\\s+)?address\\s+)?${ADDR}${BOOK}${REQUEST_TAIL}`, "iu"), name: 1, addr: 2, request: true },
   // save ADDRESS as NAME
   { re: new RegExp(`${LEAD}(?:save|add|store)\\s+(?:(?:the|this|that)\\s+)?(?:address\\s+)?${ADDR}\\s+as\\s+${NAME}${BOOK}${REQUEST_TAIL}`, "iu"), name: 2, addr: 1, request: true },
+  // save [a/new] contact NAME ADDRESS | save NAME ADDRESS
+  { re: new RegExp(`${LEAD}(?:save|add|store)\\s+${CONTACT_WORD}${NAME}\\s+${ADDR}${BOOK}${REQUEST_TAIL}`, "iu"), name: 1, addr: 2, request: true },
   // NAME's address is ADDRESS
   { re: new RegExp(`${LEAD}${NAME}${POSS}\\s+(?:wallet\\s+)?address\\s+is\\s+${ADDR}${TAIL}`, "iu"), name: 1, addr: 2 },
   // ADDRESS is NAME / belongs to NAME

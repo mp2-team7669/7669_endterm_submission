@@ -17,6 +17,7 @@ export function platformTransport(remote: NonNullable<Platform["llmRemote"]>): L
           ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
           ...(req.maxTokens ? { maxTokens: req.maxTokens } : {}),
           ...(req.freshCircuit ? { freshCircuit: true } : {}),
+          ...(req.localModel ? { localModel: req.localModel } : {}),
         });
         const parsed = LlmResponse.safeParse(raw);
         if (parsed.success) return parsed.data;

@@ -11,21 +11,31 @@
  *   then, on the VERIFIED quote:
  *   3. report_data = key || our nonce
  *   4. TDX debug mode is off (td_attributes bit 0)
- *   5. MRCONFIGID = 01 || SHA-256(app_compose) || 15 zero bytes, when app_compose is present
+ *   5. MRCONFIGID = 01 || SHA-256(app_compose) || 15 zero bytes (app_compose required)
  *   6. RTMR3 replays from the event log (imr 3 events)
- *   7. models only: nvidia_payload carries our nonce
- *   8. an ohttp_attestation, when present (the gateway's at the top level, a model's in its entry): signed with
- *      Ed25519 by that attested key over its key_config, which equals the ohttp_key_config next to it and parses
- *      strictly as an RFC 9458 X25519 key config. Absent: "ohttp none" (OHTTP is not used yet).
+ *   7. models only: nvidia_payload carries our nonce, and every GPU's evidence passes gpu.ts (its certificate chain to
+ *      NVIDIA's pinned device root, its SPDM report signed over our nonce, distinct GPUs, the pinned driver, vBIOS and
+ *      measurements); not bound to the VM (nonce only), no revocation (OCSP) yet
+ *   8. the gateway's ohttp_attestation (top level), required: every request is sent through it (ohttp.ts). It and
+ *      a model's, when present in its entry, must be signed with Ed25519 by that attested key over its key_config,
+ *      which equals the ohttp_key_config next to it and parses strictly as an RFC 9458 X25519 key config.
  *
- * Not proven yet, TODO(security), PLACEHOLDER(attestation-full): which code runs (no pinned MRTD / RTMR0-2 /
- * app_compose images), that TLS ends in the gateway, NVIDIA NRAS, per-response signatures. The gateway can still read
- * the request (until E2EE).
+ *   9. the pins (pins.ts): MRTD, RTMR0-2, os-image-hash, app-id, the KMS identity and a compose template hash, per
+ *      role, from the verified quote and the event log's boot section; none configured = nothing passes.
+ *
+ * Not proven yet, TODO(security), PLACEHOLDER(attestation-full): the model workload (deployed at runtime, not
+ * measured), runtime config, the gateway's side containers, that NEAR's KMS serves only NEAR's machines (its app
+ * policy allows any device, so a front running NEAR's exact composes on its own TDX hardware passes), that the GPUs
+ * are the VM's, GPU revocation and NVIDIA's live reference values. Each reply's signature is checked in near.ts.
  */
-import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { TcbStatus } from "@phala/dcap-qvl";
 import { z } from "zod";
 import { CollateralUnavailable, DcapFailure, IntelCollateral, verifyQuote, type VerifiedTd } from "./dcap";
+import { checkGpus, GpuFailure } from "./gpu";
+import { checkPins, PinFailure, type Role } from "./pins";
+import { verifyEd25519 } from "./signature";
+import type { AttestationPins } from "./pinSchema";
 import type { TorFetcher } from "./tor";
 
 export interface AttestationResult {
@@ -36,7 +46,7 @@ export interface AttestationResult {
   modelKey: string | null;
   /** The attested gateway key (ed25519, hex); null unless ok. */
   gatewayKey: string | null;
-  /** The gateway's OHTTP key config (hex), verified against gatewayKey; null when absent or not ok. */
+  /** The gateway's OHTTP key config (hex), verified against gatewayKey; null unless ok. */
   gatewayOhttpKeyConfig: string | null;
   /** The model's OHTTP key config (hex), verified against modelKey; null when absent or not ok. */
   modelOhttpKeyConfig: string | null;
@@ -80,7 +90,6 @@ const strip0x = (h: string) => (h.startsWith("0x") || h.startsWith("0X") ? h.sli
 const isHex = (h: string) => /^[0-9a-f]*$/.test(h) && h.length % 2 === 0;
 const isKey = (h: string) => /^[0-9a-f]{64}$/.test(h);
 /** DER SPKI prefix of a raw 32-byte Ed25519 public key (RFC 8410). */
-const ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
 
 class AttestationFailed extends Error {}
 /** A declared `never` function, so TypeScript narrows after a call to it. */
@@ -89,7 +98,7 @@ function fail(why: string): never {
 }
 
 /** Text or JSON-encoded text -> value. NEAR returns some fields as JSON strings. */
-function decodeJson(v: unknown): unknown {
+export function decodeJson(v: unknown): unknown {
   if (typeof v !== "string") return v;
   try {
     return JSON.parse(v);
@@ -120,7 +129,7 @@ export function replayRtmr3(eventLog: unknown): Buffer {
   return rtmr;
 }
 
-function appCompose(info: unknown): string | null {
+export function appCompose(info: unknown): string | null {
   const i = decodeJson(info) as { tcb_info?: unknown } | undefined;
   const tcb = decodeJson(i?.tcb_info) as { app_compose?: unknown } | undefined;
   return typeof tcb?.app_compose === "string" ? tcb.app_compose : null;
@@ -138,7 +147,7 @@ export function checkReportFields(report: Attestation, nonceHex: string, who: st
 
 /**
  * Steps 3-7 on one attestation, against the fields of its VERIFIED quote. Throws AttestationFailed with our own reason.
- * Returns a note for what could not be checked (no app_compose), or null when everything was.
+ * Returns the app_compose that MRCONFIGID was checked against.
  */
 export function checkQuoteBinding(
   report: Attestation & { nvidia_payload?: unknown },
@@ -146,17 +155,15 @@ export function checkQuoteBinding(
   td: Pick<VerifiedTd, "reportData" | "tdAttributes" | "mrConfigId" | "rtmr3">,
   who: string,
   gpu: boolean,
-): string | null {
+): string {
   if (!td.reportData.subarray(0, 32).equals(Buffer.from(strip0x(report.signing_address), "hex"))) fail(`the ${who} quote is not bound to its key`);
   if (td.reportData.subarray(32, 64).toString("hex") !== nonceHex) fail(`the ${who} quote is not bound to our nonce`);
 
   if ((td.tdAttributes[0]! & 1) !== 0) fail(`TDX debug mode is on (${who})`);
 
-  const compose = appCompose(report.info);
-  if (compose !== null) {
-    const expected = Buffer.concat([Buffer.from([1]), createHash("sha256").update(compose, "utf8").digest(), Buffer.alloc(15)]);
-    if (!td.mrConfigId.equals(expected)) fail(`the ${who} MRCONFIGID does not match app_compose`);
-  }
+  const compose = appCompose(report.info) ?? fail(`no ${who} app_compose`);
+  const expected = Buffer.concat([Buffer.from([1]), createHash("sha256").update(compose, "utf8").digest(), Buffer.alloc(15)]);
+  if (!td.mrConfigId.equals(expected)) fail(`the ${who} MRCONFIGID does not match app_compose`);
 
   if (!replayRtmr3(report.event_log).equals(td.rtmr3)) fail(`the ${who} RTMR3 does not match the event log`);
 
@@ -166,7 +173,7 @@ export function checkQuoteBinding(
     if (typeof evidence.nonce !== "string" || strip0x(evidence.nonce) !== nonceHex) fail("GPU evidence does not carry our nonce");
   }
 
-  return compose === null ? `no ${who} app_compose to check MRCONFIGID` : null;
+  return compose;
 }
 
 /** RFC 9458 key config, strictly: key id, KEM 0x0020 (X25519), a 32-byte key, a non-empty list of (KDF, AEAD), nothing after. */
@@ -193,8 +200,7 @@ export function checkOhttp(attestation: unknown, keyConfig: string | undefined, 
   if (!isHex(config) || !/^[0-9a-f]{128}$/.test(sig)) fail(`the ${who} OHTTP attestation is not hex`);
   const bytes = Buffer.from(config, "hex");
   if (!isX25519KeyConfig(bytes)) fail(`the ${who} OHTTP key config is not an X25519 key config`);
-  const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI, Buffer.from(keyHex, "hex")]), format: "der", type: "spki" });
-  if (!verify(null, bytes, key, Buffer.from(sig, "hex"))) fail(`the ${who} OHTTP key config signature does not verify`);
+  if (!verifyEd25519(keyHex, bytes, sig)) fail(`the ${who} OHTTP key config signature does not verify`);
   return config;
 }
 
@@ -204,10 +210,19 @@ export interface AttestOptions {
   collateral: IntelCollateral;
   /** attestation.acceptedTcb from paws.security.json. */
   acceptedTcb: readonly TcbStatus[];
+  /** attestation.pins from paws.security.json; undefined = nothing passes. */
+  pins: AttestationPins | undefined;
   timeoutMs?: number;
   now?: () => number;
   /** For tests: a fixed nonce. */
   nonce?: Buffer;
+}
+
+/** The attestation report request: one ed25519 report for `model`, bound to `nonceHex`. */
+export function reportUrl(baseUrl: string, model: string, nonceHex: string): string {
+  const url = new URL(`${baseUrl.replace(/\/$/, "")}/attestation/report`);
+  url.search = new URLSearchParams({ model, provider: "near", signing_algo: "ed25519", nonce: nonceHex, include_tls_fingerprint: "false" }).toString();
+  return url.toString();
 }
 
 /** DCAP on one quote; a failure on cached collateral is retried once with fresh collateral from Intel. */
@@ -241,11 +256,12 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     ...extra,
   });
 
-  const url = new URL(`${opts.baseUrl.replace(/\/$/, "")}/attestation/report`);
-  url.search = new URLSearchParams({ model, provider: "near", signing_algo: "ed25519", nonce, include_tls_fingerprint: "false" }).toString();
+  const pins = opts.pins;
+  if (!pins) return result(false, "no attestation pins are configured (attestation.pins in paws.security.json)");
+
   let json: unknown;
   try {
-    const res = await tor.fetch(url.toString(), {
+    const res = await tor.fetch(reportUrl(opts.baseUrl, model, nonce), {
       method: "GET",
       headers: { accept: "application/json", "x-no-aliasing": "true" },
       signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
@@ -265,8 +281,8 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
 
   const statuses = new Set<string>();
   const advisories = new Set<string>();
-  const notes = new Set<string>();
-  const checkQuote = async (a: Attestation, quote: Buffer, who: string, gpu: boolean) => {
+  const gpus: number[] = [];
+  const checkQuote = async (a: Attestation & { nvidia_payload?: unknown }, quote: Buffer, who: Role, gpu: boolean) => {
     let td: VerifiedTd;
     try {
       td = await verifyWithCollateral(quote, opts, Math.floor(now() / 1000));
@@ -274,8 +290,21 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
       if (e instanceof DcapFailure) fail(`the ${who} quote: ${e.message}`);
       throw e;
     }
-    const note = checkQuoteBinding(a, nonce, td, who, gpu);
-    if (note) notes.add(note);
+    const compose = checkQuoteBinding(a, nonce, td, who, gpu);
+    try {
+      checkPins(who, td, decodeJson(a.event_log), compose, pins);
+    } catch (e) {
+      if (e instanceof PinFailure) fail(e.message);
+      throw e;
+    }
+    if (gpu) {
+      try {
+        gpus.push(checkGpus(decodeJson(a.nvidia_payload), nonce, pins.gpu, Math.floor(now() / 1000)));
+      } catch (e) {
+        if (e instanceof GpuFailure) fail(`model quote ${gpus.length}, ${e.message}`);
+        throw e;
+      }
+    }
     statuses.add(td.tcbStatus);
     td.advisoryIds.forEach((x) => advisories.add(x));
   };
@@ -301,6 +330,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
     for (const m of models) await checkQuote(m.report, m.quote, "model", true);
 
     const gatewayOhttpKeyConfig = checkOhttp(parsed.data.ohttp_attestation, parsed.data.ohttp_key_config, gatewayKey, "gateway");
+    if (!gatewayOhttpKeyConfig) fail("the gateway carries no OHTTP attestation (every request is sent through OHTTP)");
     const modelConfigs = models.map((m) => checkOhttp(m.report.ohttp_attestation, m.report.ohttp_key_config, modelKey, "model"));
     const modelOhttpKeyConfig = modelConfigs[0] ?? null;
     if (modelConfigs.some((c) => (c === null) !== (modelOhttpKeyConfig === null))) fail("only some model attestations carry an OHTTP attestation");
@@ -308,10 +338,9 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
 
     const tcbStatus = [...statuses].join(",");
     const adv = advisories.size ? [...advisories].join(",").slice(0, 60) : "none";
-    const note = notes.size ? ` (${[...notes].join("; ")})` : "";
     return result(
       true,
-      `DCAP ok${note}: gateway + ${models.length} model quote(s), TCB ${tcbStatus}, advisories ${adv}, ohttp ${gatewayOhttpKeyConfig ? "verified" : "none"}; not checked: measurements, TLS, GPU (NRAS), response signatures (TODO(security))`,
+      `DCAP ok: gateway + ${models.length} model quote(s), TCB ${tcbStatus}, advisories ${adv}, ohttp verified, pinned, GPUs ${gpus.join("+")} verified; not checked: model workload, runtime config, GPU revocation and binding to the VM (TODO(security))`,
       { modelKey, gatewayKey, gatewayOhttpKeyConfig, modelOhttpKeyConfig, tcbStatus, advisoryIds: [...advisories] },
     );
   } catch (e) {

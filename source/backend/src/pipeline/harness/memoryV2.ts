@@ -12,6 +12,9 @@
  * kept in process memory and lost when the app restarts.
  */
 import type { TaggerResult } from "./taggerV2";
+import type { EntityVault } from "./entities";
+import { VERIFIED_TOKENS } from "./mask";
+import { namesNoOne } from "./names";
 import { realData as defaultRealData, type RealData, type V2Account as DemoAccount, type V2Contact as DemoContact } from "./realData";
 
 export interface SessionPersonMention {
@@ -24,10 +27,41 @@ export interface SessionPersonMention {
   genderHint?: "m" | "f" | "n";
 }
 
+export interface SessionOutputItem {
+  kind: "contact" | "balance" | "price" | "tx" | "schedule" | "draft" | "note";
+  name?: string;
+  address?: string;
+  amount?: string;
+  token?: string;
+  txHash?: string;
+  label?: string;
+}
+
+export interface SessionTurnRecord {
+  turn: number;
+  intent: string;
+  actions?: string[];
+  token?: string;
+  amount?: string;
+  maskedPrompt?: string;
+  maskedReply?: string;
+  outputItems?: SessionOutputItem[];
+  txHash?: string;
+  recipient?: {
+    name?: string;
+    relation?: string;
+    address?: string;
+    ens?: string;
+    genderHint?: "m" | "f" | "n";
+  };
+  outcome?: string;
+}
+
 export interface SessionStateV2 {
   sessionId: string;
   turnCount: number;
   mentions: SessionPersonMention[];
+  turns?: SessionTurnRecord[];
   lastToken?: string;
   lastTxHash?: string;
   lastAmount?: string;
@@ -186,23 +220,24 @@ export class SessionMemoryV2 {
     tagger: TaggerResult,
     intent: string,
     resolvedRecipient?: { name?: string; relation?: string; address?: string; ens?: string },
+    extra?: { actions?: string[]; amount?: string; token?: string; outcome?: string; maskedPrompt?: string; maskedReply?: string; outputItems?: SessionOutputItem[] },
   ) {
     const s = this.getOrCreate(sessionId);
     s.turnCount += 1;
     s.lastIntent = intent;
 
-    if (tagger.entities.tokensSrc.length > 0) {
-      s.lastToken = tagger.entities.tokensSrc[0];
-    }
-    if (tagger.entities.amounts.length > 0) {
-      s.lastAmount = tagger.entities.amounts[tagger.entities.amounts.length - 1];
-    }
-    if (tagger.entities.txHashes.length > 0) {
-      s.lastTxHash = tagger.entities.txHashes[0];
-    }
+    const tok = extra?.token ?? (tagger.entities.tokensSrc.length > 0 ? tagger.entities.tokensSrc[0] : undefined);
+    const amt = extra?.amount ?? (tagger.entities.amounts.length > 0 ? tagger.entities.amounts[tagger.entities.amounts.length - 1] : undefined);
+    const txHash = tagger.entities.txHashes.length > 0 ? tagger.entities.txHashes[0] : undefined;
+    if (tok) s.lastToken = tok;
+    if (amt) s.lastAmount = amt;
+    if (txHash) s.lastTxHash = txHash;
 
+    let lastAddedMention: SessionPersonMention | undefined;
     const addMention = (m: Omit<SessionPersonMention, "seq" | "turn">) => {
-      s.mentions.push({ seq: s.mentions.length + 1, turn: s.turnCount, ...m });
+      const entry: SessionPersonMention = { seq: s.mentions.length + 1, turn: s.turnCount, ...m };
+      s.mentions.push(entry);
+      lastAddedMention = entry;
     };
 
     const addrInText = text.match(/0x[a-fA-F0-9]{40}/)?.[0] ?? resolvedRecipient?.address;
@@ -251,6 +286,138 @@ export class SessionMemoryV2 {
         genderHint: inferGenderHint(dbByAddr?.name, dbByAddr?.relations?.[0]),
       });
     }
+
+    if (extra?.outputItems?.length) {
+      for (const item of extra.outputItems) {
+        if (item.kind === "contact" && (item.name || item.address)) {
+          const exists = s.mentions.some(
+            (m) => m.turn === s.turnCount && ((item.address && m.address?.toLowerCase() === item.address.toLowerCase()) || (item.name && m.name.toLowerCase() === item.name.toLowerCase())),
+          );
+          if (!exists) {
+            addMention({
+              name: item.name ?? item.address!,
+              address: item.address,
+              genderHint: inferGenderHint(item.name),
+            });
+          }
+        }
+      }
+    }
+
+    s.turns ??= [];
+    s.turns.push({
+      turn: s.turnCount,
+      intent,
+      ...(extra?.actions?.length ? { actions: extra.actions } : {}),
+      ...(tok ? { token: tok } : {}),
+      ...(amt ? { amount: amt } : {}),
+      ...(txHash ? { txHash } : {}),
+      ...(lastAddedMention
+        ? {
+            recipient: {
+              name: lastAddedMention.name,
+              ...(lastAddedMention.relation ? { relation: lastAddedMention.relation } : {}),
+              ...(lastAddedMention.address ? { address: lastAddedMention.address } : {}),
+              ...(lastAddedMention.ens ? { ens: lastAddedMention.ens } : {}),
+              ...(lastAddedMention.genderHint ? { genderHint: lastAddedMention.genderHint } : {}),
+            },
+          }
+        : {}),
+      ...(extra?.outcome ? { outcome: extra.outcome } : {}),
+      ...(extra?.maskedPrompt ? { maskedPrompt: extra.maskedPrompt } : {}),
+      ...(extra?.maskedReply ? { maskedReply: extra.maskedReply } : {}),
+      ...(extra?.outputItems?.length ? { outputItems: extra.outputItems.slice(0, 12) } : {}),
+    });
+    if (s.turns.length > 12) s.turns.splice(0, s.turns.length - 12);
+  }
+
+  /**
+   * Formats prior session turns and entity mentions using ONLY EntityVault refs (<PERSON_n>, ADDR_...,
+   * ENS_..., <AMT_n>, TX_...), verified token symbols, and fixed schema/relation words.
+   * Safe to pass through toLlm() -> NEAR AI with zero unmasked names, addresses, or amounts.
+   */
+  buildMaskedSummary(sessionId: string, vault: EntityVault, maxTurns = 8): string | null {
+    const s = this.sessions.get(sessionId);
+    if (!s || (s.turns?.length ?? 0) === 0 && s.mentions.length === 0) return null;
+
+    const maskToken = (rawTok: string): string => {
+      const up = rawTok.trim().toUpperCase();
+      return VERIFIED_TOKENS.has(up) ? up : vault.refFor(up, "TOKEN");
+    };
+    const safeRel = (rel?: string): string | null => {
+      if (!rel) return null;
+      const clean = normalizeRelationWord(rel);
+      return clean && Object.hasOwn(RELATION_GENDER, clean) ? clean : null;
+    };
+    const maskRecipient = (r: NonNullable<SessionTurnRecord["recipient"]> | SessionPersonMention): string[] => {
+      const parts: string[] = [];
+      if (r.name && !namesNoOne(r.name) && !/^0x/i.test(r.name) && !/^[a-z0-9-]+\.[a-z]+$/i.test(r.name)) {
+        const rel = safeRel(r.name);
+        if (rel) parts.push(`rel=${rel}`);
+        else if (!/^0x[a-f0-9]{4}\.\.\./i.test(r.name)) parts.push(vault.refFor(r.name, "PERSON"));
+      }
+      if (r.address && /^0x[a-fA-F0-9]{40}$/.test(r.address)) parts.push(vault.refFor(r.address, "ADDR"));
+      if (r.ens) parts.push(vault.refFor(r.ens, "ENS"));
+      const rel = safeRel(r.relation);
+      if (rel && !parts.includes(`rel=${rel}`)) parts.push(`rel=${rel}`);
+      if (r.genderHint === "m" || r.genderHint === "f") parts.push(`gender=${r.genderHint}`);
+      return parts;
+    };
+
+    const lines: string[] = [];
+    const recentTurns = (s.turns ?? []).slice(-maxTurns);
+    const turnLetter = (n: number) => String.fromCharCode(65 + ((Math.max(1, n) - 1) % 26));
+    for (const t of recentTurns) {
+      const segs: string[] = [];
+      const act = t.actions?.length ? t.actions.join("+") : t.intent;
+      segs.push(`action=${act}`);
+      if (t.amount || t.token) {
+        const amtPart = t.amount ? vault.refFor(t.amount, "AMT") : "";
+        const tokPart = t.token ? maskToken(t.token) : "";
+        segs.push(`amount=${[amtPart, tokPart].filter(Boolean).join(" ")}`);
+      }
+      if (t.recipient) {
+        const rp = maskRecipient(t.recipient);
+        if (rp.length) segs.push(`recipient=${rp.join(" ")}`);
+      }
+      if (t.txHash) segs.push(`tx=${vault.refFor(t.txHash, "TX")}`);
+      if (t.outcome) segs.push(`outcome=${t.outcome}`);
+      if (t.outputItems?.length) {
+        const maskedItems = t.outputItems
+          .map((item) => {
+            const parts: string[] = [];
+            if (item.label) parts.push(item.label);
+            if (item.amount || item.token) {
+              const a = item.amount ? vault.refFor(item.amount, "AMT") : "";
+              const tk = item.token ? maskToken(item.token) : "";
+              parts.push([a, tk].filter(Boolean).join(" "));
+            }
+            if (item.name && !namesNoOne(item.name) && !/^0x/i.test(item.name)) {
+              parts.push(vault.refFor(item.name, "PERSON"));
+            }
+            if (item.address && /^0x[a-fA-F0-9]{40}$/.test(item.address)) {
+              parts.push(vault.refFor(item.address, "ADDR"));
+            }
+            if (item.txHash) parts.push(vault.refFor(item.txHash, "TX"));
+            return parts.length ? `${item.kind}:${parts.join(" ")}` : item.kind;
+          })
+          .filter(Boolean);
+        if (maskedItems.length) segs.push(`output=[${maskedItems.join("; ")}]`);
+      }
+      if (t.maskedPrompt) segs.push(`prompt=${JSON.stringify(t.maskedPrompt.slice(0, 160))}`);
+      if (t.maskedReply) segs.push(`reply=${JSON.stringify(t.maskedReply.slice(0, 160))}`);
+      lines.push(`- Turn ${turnLetter(t.turn)}: ${segs.join(", ")}`);
+    }
+
+    const recentPeople = new Map<string, string>();
+    for (const m of s.mentions.slice(-6)) {
+      const rp = maskRecipient(m);
+      if (rp.length) recentPeople.set(rp[0]!, rp.join(" "));
+    }
+    if (recentPeople.size > 0) {
+      lines.push(`Recent entities: ${[...recentPeople.values()].join("; ")}`);
+    }
+    return lines.length > 0 ? lines.join("\n") : null;
   }
 
   /**

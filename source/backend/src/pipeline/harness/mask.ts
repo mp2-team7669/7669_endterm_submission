@@ -69,7 +69,6 @@ const TXHASH_RE = /0x[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
 const ADDR_RE = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
 /** Lower-case only after canonical(); used case-insensitively. */
 const ENS_RE = /(?<![\w.-])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.eth(?![\w-])/gi;
-const TIME_OF_DAY_RE = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}:\d{2}\b/gi;
 const UNIT_PREFIX: Record<string, string> = { $: "USD", "₹": "INR", "€": "EUR", "£": "GBP" };
 
 export type LeakKind = "tx_hash" | "address" | "hex_fragment" | "hex_run" | "ens" | "secret" | "name" | "slot_value" | "ref_value";
@@ -100,6 +99,10 @@ export interface MaskSpans {
    * or the model's echo, so a contact called "Max" cannot rewrite "max" in our own text.
    */
   user?: NameSources;
+  /** Link/URL spans detected by TaggerV2 (e.g., bare domains, .onion, defanged/spoken links). */
+  urlSpans?: ReadonlyArray<{ start: number; end: number }>;
+  /** Sensitive PII/secret spans detected by TaggerV2 (PINs, passwords, OTPs, IDs, cards, IPs, addresses). */
+  piiSpans?: ReadonlyArray<{ start: number; end: number }>;
 }
 
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [k: string]: JsonValue };
@@ -164,6 +167,8 @@ const RANK = {
   tx: 1,
   addr: 2,
   hex: 3,
+  pii: 3.2,
+  url: 3.5,
   ens: 4,
   email: 5,
   handle: 5,
@@ -259,9 +264,16 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     // DECISION(url-host): scheme and host stay visible ("is uniswap.org legit?"); path, query and fragment are masked.
     for (const m of raw.matchAll(URL_RE)) {
       const url = m[0].replace(URL_TRAIL, "");
+      if (/\.onion(?:[:/?#]|$)/i.test(url)) continue;
       const hostEnd = m.index + (/^https?:\/\/[^/?#]*/i.exec(url)?.[0].length ?? url.length);
       const rest = raw.slice(hostEnd, m.index + url.length);
       if (rest.replace(/^\//, "")) claim(hostEnd, m.index + url.length, RANK.urlPath, () => `/${vault.refFor(rest, "URL")}`);
+    }
+    for (const ps of spans?.piiSpans ?? []) {
+      claim(ps.start, ps.end, RANK.pii, () => vault.refFor(raw.slice(ps.start, ps.end), "SECRET"));
+    }
+    for (const us of spans?.urlSpans ?? []) {
+      claim(us.start, us.end, RANK.url, () => vault.refFor(raw.slice(us.start, us.end), "URL"));
     }
   }
   for (const m of raw.matchAll(NAME_SERVICE_RE)) claim(m.index, m.index + m[0].length, RANK.ens, () => refOrSlot(m[0], "ENS", vault));
@@ -279,7 +291,7 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     // "what does Vitalik think", "send my son 5$" keep their meaning, unless the name is a saved contact (Q9)
     if (NAME_SLOTS.has(name) && namesNoOne(text) && !isKnownName(text, user?.knownNames)) continue;
     if (VISIBLE_SLOTS.has(name)) {
-      claim(s, e, RANK.slot, () => maskTimes(text, vault));
+      claim(s, e, RANK.slot, () => text);
       continue;
     }
     claim(s, e, RANK.slot, () => `{{slot.${name}}}${unitOf(text)}`);
@@ -356,12 +368,9 @@ function maskEntity(type: Entity["type"], text: string, ctx: MaskContext): strin
     case "HEX":
       return refOrSlot(text, "HEX", vault);
     case "TIME":
-      // exact dates and times only; relative words ("today", "next friday") stay visible.
-      // DECISION(relative-time-masking): whether relative time words should be masked too is still
-      // open (team to revisit). Changing it means returning refOrSlot(...) here for every TIME.
-      return /\d/.test(text) ? refOrSlot(text, "TIME", vault) : null;
     case "RECUR":
-      return maskTimes(text, vault);
+      // Keep times and dates visible (and claim the span so NUMBER_RE won't mask digits inside them as AMT).
+      return text;
     case "TOKEN":
       return VERIFIED_TOKENS.has(text.toUpperCase()) ? null : refOrSlot(text, "TOKEN", vault);
     case "AMT":
@@ -402,17 +411,6 @@ function stripUnit(text: string): string {
   if (UNIT_PREFIX[t[0] ?? ""]) t = t.slice(1).trim();
   if (t.endsWith("%")) t = t.slice(0, -1).trim();
   return t;
-}
-
-/** Recurrence words stay visible ("every friday"); an exact time of day in them does not. Spans, one pass. */
-function maskTimes(text: string, vault: EntityVault): string {
-  let out = "";
-  let at = 0;
-  for (const m of text.matchAll(TIME_OF_DAY_RE)) {
-    out += text.slice(at, m.index) + refOrSlot(m[0], "TIME", vault);
-    at = m.index + m[0].length;
-  }
-  return out + text.slice(at);
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

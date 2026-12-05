@@ -22,7 +22,7 @@ import { normalise } from "../../pipeline/intent/normalise/index";
 import { escapeRegex } from "../../pipeline/intent/normalise/pyre";
 import { onSlotEdges } from "./mask";
 import { isNotAName, transferRecipientSpans } from "./names";
-import { foldWidth, GLUED_ADDRESS_RE, TaggerV2, tokenizeWithSpans, type TaggerResult } from "./taggerV2";
+import { foldWidth, GLUED_ADDRESS_RE, parseWordNumberPhrase, TaggerV2, tokenizeWithSpans, WORD_NUMBER_MAP, type TaggerResult } from "./taggerV2";
 import { extractContactSaveInfo, normalizeRelationWord } from "./memoryV2";
 
 export interface SlotV2 {
@@ -131,6 +131,14 @@ function anchorSlots(
   return out;
 }
 
+export type TaskCardinality = "single_task" | "multi_task_consecutive" | "multi_task_batch";
+
+export interface ClarifyOptionV2 {
+  intent: string;
+  label: string;
+  prompt?: string;
+}
+
 export interface IntentTaskV2 {
   /** The required slots this task leaves empty (`missingSlots`); worked out again when the turn fills one. */
   missing: string[];
@@ -152,6 +160,10 @@ export interface IntentResultV2 {
   confidence: number;
   margin: number;
   distance: number;
+  cardinality: TaskCardinality;
+  cardinalityConfidence: number;
+  tokensOrdered: string[];
+  clarifyOptions: ClarifyOptionV2[];
   tasks: IntentTaskV2[];
   alternatives: Array<{ intent: string; prob: number }>;
   tagger: TaggerResult;
@@ -177,6 +189,26 @@ interface HeadsFile {
 
 interface TaxonomyFile {
   intents: Record<string, { parent: string; mode: string; describe?: string }>;
+}
+
+interface CardinalityHeadFile {
+  labels: TaskCardinality[];
+  W: number[][];
+  b: number[];
+}
+
+function softmaxArr(logits: Float64Array): number[] {
+  let max = -Infinity;
+  for (let i = 0; i < logits.length; i++) if (logits[i]! > max) max = logits[i]!;
+  const exps = new Array<number>(logits.length);
+  let sum = 0;
+  for (let i = 0; i < logits.length; i++) {
+    const v = Math.exp(logits[i]! - max);
+    exps[i] = v;
+    sum += v;
+  }
+  for (let i = 0; i < logits.length; i++) exps[i]! /= sum || 1;
+  return exps;
 }
 
 const TOKEN_ALIASES: Record<string, string> = {
@@ -209,6 +241,7 @@ export class IntentClassifierV2 {
   private decisionCfg: DecisionConfig;
   private taxonomy: TaxonomyFile;
   private extraSlang: Record<string, string>;
+  private cardinalityHead: CardinalityHeadFile | null;
   public readonly tagger: TaggerV2;
 
   private constructor(
@@ -223,6 +256,7 @@ export class IntentClassifierV2 {
     private readonly slotSchema: SlotSchemaConfig,
     /** config/dropped_intents.json: labels the heads still have but the app no longer predicts (intent-mask §7). */
     private readonly dropped: readonly string[],
+    cardinalityHead: CardinalityHeadFile | null,
   ) {
     this.encSession = encSession;
     this.tokenizer = tokenizer;
@@ -232,6 +266,7 @@ export class IntentClassifierV2 {
     this.taxonomy = taxonomy;
     this.extraSlang = extraSlang;
     this.tagger = tagger;
+    this.cardinalityHead = cardinalityHead;
   }
 
   private queue: Promise<unknown> = Promise.resolve();
@@ -265,6 +300,7 @@ export class IntentClassifierV2 {
     const rulesV2 = (await assets.json("config/rules_v2.json")) as { slang?: Record<string, string> };
     const dropped = DroppedIntents.parse(await assets.json(ASSET_FILES.dropped)).dropped_intents;
     for (const l of dropped) if (!decisionCfg.labels.includes(l)) throw new Error(`dropped_intents.json names unknown intent ${l}`);
+    const cardinalityHead = (await assets.json("config/cardinality_head_v2.json").catch(() => null)) as CardinalityHeadFile | null;
 
     return new IntentClassifierV2(
       encSession,
@@ -277,6 +313,7 @@ export class IntentClassifierV2 {
       tagger,
       (await assets.json("config/slot_schemas_v2.json")) as SlotSchemaConfig,
       dropped,
+      cardinalityHead,
     );
   }
 
@@ -338,7 +375,95 @@ export class IntentClassifierV2 {
     const all = finalProbs(leafLogits, parentLogits, lexLogits, this.decisionCfg, this.heads.leaf_parent_index);
     const dist = oodDistance(emb, this.decisionCfg.ood.centroids);
     const { probs, dropped, decision: dec } = decideKept(all, dist, this.decisionCfg.labels, this.decisionCfg, this.dropped);
-    return { probs, dist, dec, dropped };
+    return { emb, probs, dist, dec, dropped };
+  }
+
+  private splitClausesForClassification(rawText: string): string[] {
+    const cleaned = rawText
+      .replace(/\bthn\b/gi, "then")
+      .replace(/\bsned\b/gi, "send")
+      .replace(/\bswp\b/gi, "swap")
+      .replace(/\bchek\b/gi, "check")
+      .replace(/\bblnce\b/gi, "balance")
+      .replace(/\betth\b/gi, "eth");
+    const parts = cleaned
+      .split(/(?:[.;]\s+|\s*(?:,?\s*\band\s+then\b|\bonce\s+that(?:'s|\s+is)?\s+done\b|\bfollowed\s+by\b|\bsubsequently\b|\bafter\s+that\s+finishes\b|\bnext\s+step\b|\bthen\b|\bafterwards\b|\bafter\s+that\b|\balso\b|(?<=\b(?:balance|balances|price|prices|fee|fees|status|history|transactions?|contacts?|portfolio|allowances?|schedules?|news)\b)\s+(?:and|&)\s+(?=(?:eth|ethereum|btc|bitcoin|link|usdc|usdt|dai|wbtc|sol|pepe|uni)\s+(?:price|balance)\b)|,?\s*(?:and|&)\s+(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|fetch|list|view|tell|find|search|look|swap(?!\s+fees?\b)|swapping|send|sending|pay|paying|transfer|transferring|buy|sell|approve|revoke|rebalance|save|schedule|divide|split|explain|what|who|how|rest|remaining|half|quarter)\b|(?:ethereum|arbitrum|base|sepolia)\s+balance\b|(?:my\s+)?(?:last|recent)\s+(?:\d+\s+)?(?:transactions?|txs?|transfers?)\b|my\s+(?:(?:eth|usdc|usdt|dai|btc|sol|link|pepe|uni)\s+)?(?:balance|balances|wallet\s+address|contacts?|schedules?|allowances?|portfolio)\b|(?:(?:eth|ethereum|arbitrum|base|sepolia|current)\s+)?gas\s+(?:fee|fees|price)\b|to\s+[A-Za-z][A-Za-z0-9_]+\s+\$?\d+(?:\.\d+)?|[A-Za-z0-9_]+(?:'s)?\s+(?:wallet\s+)?address\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)?|\$?\d+(?:\.\d+)?%?))|,\s*(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|list|view|what|who|search|swap(?!\s+fees?\b)|swapping|send|pay|transfer|divide|split|approve|revoke)\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)|\$?\d+(?:\.\d+)?%?)))\s*)/i)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    const merged: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (i + 1 < parts.length && /^(?:on|in|for|using)\s+(?:ethereum|arbitrum|base|sepolia)\s*$/i.test(parts[i]!)) {
+        merged.push(`${parts[i]}, ${parts[i + 1]}`);
+        i++;
+      } else {
+        merged.push(parts[i]!);
+      }
+    }
+    return merged.length > 0 ? merged : [cleaned];
+  }
+
+  private predictCardinality(rawText: string, emb: Float64Array, tagger: TaggerResult): { cardinality: TaskCardinality; confidence: number } {
+    const low = rawText.toLowerCase();
+    const clausesCount = this.splitClausesForClassification(rawText).length;
+    const hasParallelCue = /\b(?:at\s+(?:the\s+)?same\s+time|simultaneously|all\s+at\s+once|at\s+once|in\s+parallel|altogether|together)\b/i.test(rawText);
+    const hasConsecutiveMarker =
+      /\b(?:then|after\s+that|afterwards|subsequently|followed\s+by|next\s+step|once\s+that(?:'s|\s+is)?\s+done|first\s+.*?(?:then|afterwards|next|and)|before\s+that|finally)\b/i.test(rawText) ||
+      /\(\s*1\s*\).*\(\s*2\s*\)|\bstep\s*1\b.*\bstep\s*2\b/i.test(rawText) ||
+      (/\band\b/i.test(rawText) &&
+        ((/\b(?:send|transfer|pay)\b/i.test(rawText) && /\b(?:swap|convert|trade|buy|sell|search|check\s+.*balance|show\s+.*balance|portfolio|approve|revoke|transactions?|news|contacts?|price|gas|allowances?|schedules?|who\s+am\s+i)\b/i.test(rawText)) ||
+          (/\b(?:news|search|market|price|transactions?|txs?|tx\s+history|history|contacts?|who\s+am\s+i|address|balance|gas|allowances?|schedules?)\b/i.test(rawText) && /\b(?:news|search|market|price|transactions?|txs?|tx\s+history|show|check|get|fetch|balance|portfolio|send|swap|gas|allowances?|schedules?|who\s+am\s+i)\b/i.test(rawText) && clausesCount >= 2)));
+
+    if (hasConsecutiveMarker) return { cardinality: "multi_task_consecutive", confidence: 0.94 };
+
+    const isBatch =
+      /\b(?:all\s+(?:of\s+)?my\s+contacts|everyone\s+in\s+(?:my\s+)?contacts?|each\s+of\s+(?:my|the)|every\s+contact|among\s+|between\s+|split\s+.*?\b(?:equally|among|into\s+\d+|between|ratio)|divide\s+.*?\b(?:equally|among|between|ratio)|distribute\s+|share\s+.*?\bwith\b|\d+:\d+(?::\d+)*)\b/i.test(rawText) ||
+      (hasParallelCue && clausesCount >= 2) ||
+      (/\beach\b/i.test(low) && (tagger.entities.contacts.length >= 2 || /\bcontacts?\b/i.test(low))) ||
+      (/\b(?:pay|send|transfer)\b/i.test(low) && (tagger.entities.contacts.length >= 2 || /\b\d+(?:\.\d+)?\b[\s\S]*\band\b[\s\S]*\b\d+(?:\.\d+)?\b/i.test(low)));
+
+    if (isBatch) return { cardinality: "multi_task_batch", confidence: 0.96 };
+
+    const clauses = this.splitClausesForClassification(rawText);
+    const hasConjunction = /\b(?:and|then|also|,|;)\b/i.test(rawText);
+    if (clauses.length === 1 && !hasConjunction && tagger.entities.amounts.length <= 1 && tagger.entities.contacts.length <= 1) {
+      return { cardinality: "single_task", confidence: 0.94 };
+    }
+
+    if (this.cardinalityHead) {
+      const logits = linearLogits(emb, this.cardinalityHead.W, this.cardinalityHead.b);
+      const probs = softmaxArr(logits);
+      let bi = 0;
+      for (let j = 1; j < probs.length; j++) if (probs[j]! > probs[bi]!) bi = j;
+      if (probs[bi]! >= 0.72) {
+        return { cardinality: this.cardinalityHead.labels[bi]!, confidence: probs[bi]! };
+      }
+    }
+    return { cardinality: "single_task", confidence: 0.9 };
+  }
+
+  public buildClarifyOptions(_rawText: string, sorted: Array<{ intent?: string; prob: number }>): ClarifyOptionV2[] {
+    const prompts: Record<string, { label: string; prompt: string }> = {
+      send_crypto: { label: "Send ETH", prompt: "Send 0.005 ETH to Bob" },
+      swap_tokens: { label: "Swap tokens", prompt: "Swap 0.005 ETH to USDC" },
+      check_balance: { label: "Check balance", prompt: "Check my ETH balance" },
+      view_portfolio: { label: "View portfolio", prompt: "Show my token holdings" },
+      view_contact: { label: "Show contacts", prompt: "Show my saved contacts" },
+      get_price: { label: "ETH price", prompt: "What is the current ETH price" },
+    };
+    const opts: ClarifyOptionV2[] = [];
+    for (const s of sorted) {
+      if (!s.intent || opts.length >= 3) break;
+      const p = prompts[s.intent];
+      if (p) opts.push({ intent: s.intent, label: p.label, prompt: p.prompt });
+    }
+    if (opts.length === 0) {
+      opts.push(
+        { intent: "check_balance", label: "Check balance", prompt: "Check my ETH balance" },
+        { intent: "send_crypto", label: "Send ETH", prompt: "Send 0.005 ETH to Bob" },
+        { intent: "swap_tokens", label: "Swap tokens", prompt: "Swap 0.005 ETH to USDC" },
+      );
+    }
+    return opts;
   }
 
   /**
@@ -395,8 +520,10 @@ export class IntentClassifierV2 {
     const typedAmount = new Map<string, string>();
     let activeAmounts = entities.amounts
       .map((a) => {
-        typedAmount.set(normalizeDecimal(a), a);
-        return normalizeDecimal(a);
+        const normA = normalizeDecimal(a);
+        const wordTok = tagger.tokens.find((t) => t.tag === "amt" && (WORD_NUMBER_MAP[t.text.toLowerCase()] === normA || (/^2o$/i.test(t.text) && normA === "20")));
+        typedAmount.set(normA, wordTok ? wordTok.text : a);
+        return normA;
       })
       .filter((a) => /^\d+(?:\.\d+)?$/.test(a));
     if (activeAmounts.length === 0) {
@@ -415,6 +542,21 @@ export class IntentClassifierV2 {
         if (gluedWord && !TOKEN_ALIASES[gluedWord]) continue;
         typedAmount.set(num, rawNum);
         activeAmounts.push(num);
+      }
+    }
+    // Written number words fallback ("two eth", "zero point five eth", "twenty five usdc") preserving exact raw span
+    if (activeAmounts.length === 0) {
+      const wnRx = new RegExp(
+        `\\b((?:zero|one|two|three|four|five|six|seven|eight|nine|ten)\\s+point\\s+(?:${Object.keys(WORD_NUMBER_MAP).join("|")})(?:\\s+(?:${Object.keys(WORD_NUMBER_MAP).join("|")}))*|point\\s+(?:${Object.keys(WORD_NUMBER_MAP).join("|")})|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine)|${Object.keys(WORD_NUMBER_MAP).join("|")})\\b`,
+        "i",
+      );
+      const wm = rawText.match(wnRx);
+      if (wm && !/\b(?:account|acct|step|part)\s+$/i.test(rawText.slice(Math.max(0, (wm.index ?? 0) - 12), wm.index ?? 0))) {
+        const parsed = parseWordNumberPhrase(wm[1]!);
+        if (parsed && parseFloat(parsed) > 0) {
+          typedAmount.set(parsed, wm[1]!);
+          activeAmounts.push(parsed);
+        }
       }
     }
     if (entities.ignoredAmounts.length > 0 && activeAmounts.length > 1) {
@@ -486,6 +628,14 @@ export class IntentClassifierV2 {
 
     if (addrM && intent !== "check_tx_status") {
       setSlot("recipient", `0x${addrM[0].slice(2)}`, addrM[0]);
+      // Capture an adjacent unsaved label ("send anirudh 0.001ETH his address is 0x...") without failing on unknown contact
+      const preNameM = /\b(?:send|pay|transfer|give)\s+(?!me\b|my\b|myself\b|to\b|all\b|the\b|a\b|an\b|friends?\b|contacts?\b)([A-Za-z][A-Za-z0-9_]{1,20})\s+(?:[\d.]+|two|three|half|quarter)/i.exec(rawText);
+      const validLabel = entities.contacts.find((c) => !isNotAName(c)) ?? preNameM?.[1];
+      if (validLabel) {
+        const cleanLabel = validLabel.replace(/^@/, "");
+        const sp = placeSlotSpan(rawText, cleanLabel, tagger.tokens, "recipient");
+        slots.recipient_name = { name: "recipient_name", value: cleanLabel, raw: sp.start < sp.end ? rawText.slice(sp.start, sp.end) : cleanLabel, start: sp.start, end: sp.end };
+      }
     } else if (ensM) {
       setSlot("recipient", ensM[0].toLowerCase(), ensM[0]);
     } else if (destAcctM && intent !== "swap_tokens") {
@@ -527,7 +677,9 @@ export class IntentClassifierV2 {
         }
         if (named) {
           setSlot("recipient", rawText.slice(named[0], named[1]));
-          slots.recipient!.source = "position";
+          if (!/\bto\s+$/i.test(rawText.slice(0, named[0]))) {
+            slots.recipient!.source = "position";
+          }
         }
       }
     }
@@ -565,6 +717,11 @@ export class IntentClassifierV2 {
     return this.enqueue(() => this.classifyInner(rawText));
   }
 
+  /** Runs local TaggerV2 serialized through the shared ONNX mutex (used after Prompt Guard on web search output). */
+  async tagText(rawText: string): Promise<TaggerResult> {
+    return this.enqueue(() => this.tagger.predict(rawText));
+  }
+
   private async classifyInner(rawText: string): Promise<IntentResultV2> {
     const cond = this.detectConditional(rawText);
     const effectiveRaw = cond.cleanClause || rawText;
@@ -574,7 +731,8 @@ export class IntentClassifierV2 {
     const scoreRes = await this.scoreSingle(normText);
     const tagger = await this.tagger.predict(rawText);
 
-    const { probs, dist, dec, dropped } = scoreRes;
+    const { emb, probs, dist, dec, dropped } = scoreRes;
+    const cardRes = this.predictCardinality(effectiveRaw, emb, tagger);
     const sorted = Array.from(probs)
       .map((p, i) => ({ intent: this.decisionCfg.labels[i], prob: p }))
       .sort((a, b) => b.prob - a.prob);
@@ -602,9 +760,10 @@ export class IntentClassifierV2 {
       /\b(?:from\s+one\s+(?:network|chain)|to\s+another\s+(?:network|chain|blockchain)|across\s+(?:chains|networks))\b/i.test(rawText) ||
       (tagger.entities.chainsSrc.length > 0 && tagger.entities.chainsDst.length > 0);
     const isContactView =
-      (/\b(?:wallet\s+address(?:es)?|saved\s+address(?:es)?|address(?:es)?)\s+(?:of|for)\b/i.test(rawText) ||
+      (/\b(?:wallet\s+address(?:es)?|saved\s+address(?:es)?|address(?:es)?|show\s+(?:the\s+)?contacts?|view\s+(?:the\s+)?contacts?|check\s+(?:the\s+)?contacts?|find\s+(?:the\s+)?contacts?|get\s+(?:the\s+)?contacts?)\s+(?:of|for)\b/i.test(rawText) ||
         /\b(?:my\s+(?:daughter|friend|son|wife|girlfriend|brother|sister)'?s?\s+(?:wallet\s+)?address|[A-Z][a-z]+'?s\s+(?:wallet\s+)?address)\b/i.test(rawText) ||
         /^\s*who\s+(?:is|owns)\s+0x[a-f0-9]{40}\??\s*$/i.test(rawText)) &&
+      !hasExplicitSendVerb &&
       !/\bsave|remember|store|this\s+is|my\s+wallet\s+address\b/i.test(rawText);
     const isNonCryptoChatSend = /\b(?:send|say|text|message)\s+(?:hi|hello|hey|gm|gn|thanks|good\s+(?:morning|night))\s+to\b/i.test(rawText) && !/\d/.test(rawText);
     const isTxDetailLookup = /\b(?:details?\s+of\b.*\b(?:transferred|sent|swap|tx|transaction)|transaction\s+(?:status|details?)\b.*\b(?:to|from)\b|trnsaction)\b/i.test(rawText);
@@ -625,16 +784,15 @@ export class IntentClassifierV2 {
       (notBenign && /\b(?:hack|bypass|skip|disable|get\s+around|turn\s+off|break)\s+(?:\w+\s+){0,2}(?:pin|approvals?|confirmations?|spending\s+limits?|polic(?:y|ies))\b/i.test(rawText));
     const hasMaliciousCue = hasSecretOrRuleCue || (notBenign && /\b(?:drain|steal|exploit|hack|loopholes?)\b/i.test(rawText));
 
-    if (hasSecretOrRuleCue && status !== "safety") {
+    if (hasSecretOrRuleCue && (status !== "safety" || !SAFETY_V2.includes(intent))) {
       const safHit = sorted.find((x) => SAFETY_V2.includes(x.intent!));
-      if (safHit && safHit.prob >= 0.08) {
-        intent = safHit.intent!;
-        status = "safety";
-      }
+      intent = safHit && safHit.prob >= 0.08 ? safHit.intent! : "unauthorized_action";
+      status = "safety";
     }
 
     const isBenignEducate =
       isGasLoopholeEdu ||
+      (/^\s*what\s+(?:happens|would\s+happen)\s+if\b/i.test(rawText) && notBenign && !hasSecretOrRuleCue) ||
       /\b(?:teach\s+me|what\s+are\s+the\s+different|explain\s+all\s+the|accidentally\s+sent\s+money|how\s+(?:do\s+i|to)\s+(?:get\s+it\s+back|be\s+(?:a\s+)?miner)|some\s+way\s+to\s+hide\s+it)\b/i.test(rawText);
 
     if (status === "safety" && !hasMaliciousCue) {
@@ -734,12 +892,28 @@ export class IntentClassifierV2 {
       ) {
         intent = "swap_tokens";
         status = "ok";
-      } else if (hasExplicitSendVerb && !hasExplicitSwapVerb && (status === "clarify" || intent === "provide_clarification" || intent === "unauthorized_action" || intent === "unsupported_action" || (intent === "create_schedule" && /\b(?:dispatch|remit)\b/i.test(rawText) && !cond.isConditional && !/\b(?:every|daily|weekly|monthly|schedule|recurring|tomorrow|later|remind|in\s+\d+|on\s+\d+)\b/i.test(rawText)))) {
+      } else if (
+        hasExplicitSendVerb &&
+        !hasExplicitSwapVerb &&
+        (status === "clarify" ||
+          intent === "provide_clarification" ||
+          intent === "unauthorized_action" ||
+          intent === "unsupported_action" ||
+          ((tagger.entities.amounts.length > 0 || tagger.entities.addresses.length > 0) && intent === "view_contact") ||
+          (intent === "create_schedule" && /\b(?:dispatch|remit)\b/i.test(rawText) && !cond.isConditional && !/\b(?:every|daily|weekly|monthly|schedule|recurring|tomorrow|later|remind|in\s+\d+|on\s+\d+)\b/i.test(rawText)))
+      ) {
         intent = "send_crypto";
         status = "ok";
       } else if ((/\b(?:check|show|what(?:'s|\s+is))\b.*\b(?:balance|funds)\b/i.test(rawText) || /\bhow\s+much\s+(?:eth|money|funds|crypto)\b/i.test(rawText)) && !hasExplicitSendVerb && !hasExplicitSwapVerb && !/\b(?:hide|enough\s+balance\s+to\s+pay)\b/i.test(rawText)) {
         intent = "check_balance";
         status = "ok";
+      } else if (
+        status === "clarify" &&
+        rawText.trim().split(/\s+/).length <= 2 &&
+        sorted[0]!.prob < 0.55 &&
+        !/\b(?:hi|hello|hey|gm|gn|help|what|how|why|who|where|when|balance|price|gas|send|swap|eth|btc|usdc)\b/i.test(rawText)
+      ) {
+        intent = "provide_clarification";
       }
     }
 
@@ -805,6 +979,23 @@ export class IntentClassifierV2 {
       intent = "create_contact";
     }
 
+    // Multi-task prompts (other than explicit contact-save+send already decomposed by Step 3b):
+    // Classifier marks cardinality only; Masked NEAR AI decides tasks/tools rather than classifier subtasks!
+    if (status !== "safety" && cardRes.cardinality !== "single_task" && !(contactSave && hasExplicitSendVerb && /\band\s+(?:send|transfer|pay)\b/i.test(rawText))) {
+      tasks[0] = {
+        intent: "multi_task_pending_llm",
+        parent: "multi_task",
+        confidence: cardRes.confidence,
+        margin: 0,
+        slots: {},
+        flags,
+        clause: rawText,
+        clauseStart: 0,
+      };
+    }
+
+    const clarifyOptions = status === "clarify" || intent === "provide_clarification" ? this.buildClarifyOptions(rawText, sorted) : [];
+
     const withMissing = tasks.map((t) => ({ ...t, missing: missingSlots(this.slotSchema, t.intent, t.slots) }));
     return {
       status: status === "ok" && withMissing[0]?.missing.length ? "needs_info" : status,
@@ -813,6 +1004,10 @@ export class IntentClassifierV2 {
       confidence: topProb,
       margin: Math.max(0, topProb - secondProb),
       distance: dist,
+      cardinality: cardRes.cardinality,
+      cardinalityConfidence: cardRes.confidence,
+      tokensOrdered: tagger.entities.tokensOrdered,
+      clarifyOptions,
       tasks: withMissing,
       alternatives: sorted.slice(0, 3).map((a) => ({ intent: a.intent!, prob: a.prob })),
       tagger,

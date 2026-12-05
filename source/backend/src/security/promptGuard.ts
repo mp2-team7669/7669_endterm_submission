@@ -1,6 +1,8 @@
 // @pipeline prompt-guard, tool-guard
 /**
- * Step 2: Prompt Guard 2 (22M). Scores how likely a text is a prompt injection / jailbreak.
+ * Step 2 and tool outputs: Prompt Guard, a DeBERTa-v3-xsmall classifier fine-tuned on paws_security_mix_v1/guard
+ * (training/src/training/train_guard_deberta.py; it replaced Llama Prompt Guard 2). Scores how likely a text is a
+ * prompt injection / jailbreak.
  *
  * Score = softmax probability of the "malicious" class. Texts longer than the model's 512-token
  * window are split into overlapping chunks and the highest chunk score wins, so padding an attack
@@ -98,49 +100,88 @@ function softmax(logits: number[]): number[] {
   return exps.map((e) => e / sum);
 }
 
-/** Prompt Guard 2 through transformers.js + ONNX Runtime. Never downloads anything. */
-export class OnnxPromptGuard implements InjectionScorer {
+interface Tokenizer {
+  encode(text: string, opts?: { add_special_tokens?: boolean }): number[];
+  all_special_ids: number[];
+  unk_token_id?: number;
+}
+type Run = (inputs: Record<string, unknown>) => Promise<ArrayLike<number>>;
+type TensorCtor = typeof import("@huggingface/transformers").Tensor;
+
+/**
+ * A 2-label ONNX sequence classifier (the layout training/src/training/onnx_export.py writes) through transformers.js
+ * + ONNX Runtime, from models/<name>. Never downloads anything. Shared by Prompt Guard and the alignment judge.
+ *
+ * Text is never allowed to spell the model's own structure: the tokenizer turns "[SEP]" or "[CLS]" written inside
+ * a text into the real control token, so body() drops every control-token id (all special ids except "unknown").
+ */
+export class OnnxClassifier {
   private constructor(
-    private readonly tokenizer: {
-      encode(text: string, opts?: { add_special_tokens?: boolean }): number[];
-    },
-    private readonly model: (inputs: Record<string, unknown>) => Promise<{ logits: { data: ArrayLike<number>; dims: number[] } }>,
-    private readonly TensorCtor: new (type: string, data: BigInt64Array, dims: number[]) => unknown,
-    private readonly cfg: GuardConfig,
+    private readonly tokenizer: Tokenizer,
+    private readonly run: Run,
+    private readonly Tensor: TensorCtor,
+    private readonly control: ReadonlySet<number>,
+    /** The special tokens around a text, e.g. [CLS] ... [SEP], whatever this tokenizer uses. */
+    readonly prefix: readonly number[],
+    readonly suffix: readonly number[],
   ) {}
 
-  static async load(modelsDir: string, cfg: GuardConfig): Promise<OnnxPromptGuard> {
+  static async load(modelsDir: string, name: string): Promise<OnnxClassifier> {
     const { AutoTokenizer, AutoModelForSequenceClassification, Tensor, env } = await import("@huggingface/transformers");
     env.allowRemoteModels = false;
     env.allowLocalModels = true;
     env.localModelPath = modelsDir.endsWith("/") ? modelsDir : modelsDir + "/";
-    const tokenizer = await AutoTokenizer.from_pretrained(cfg.model);
-    const model = await AutoModelForSequenceClassification.from_pretrained(cfg.model, { dtype: "fp32" });
-    return new OnnxPromptGuard(
-      tokenizer as never,
-      ((inputs: Record<string, unknown>) => model(inputs)) as never,
-      Tensor as never,
-      cfg,
-    );
+    const tokenizer: Tokenizer = await AutoTokenizer.from_pretrained(name);
+    const model = await AutoModelForSequenceClassification.from_pretrained(name, { dtype: "fp32" });
+    const specials = tokenizer.encode(""); // just the special tokens around an empty text
+    const control = new Set(tokenizer.all_special_ids.filter((id) => id !== tokenizer.unk_token_id));
+    const run: Run = async (inputs) => {
+      const data: unknown = (await model(inputs))?.logits?.data;
+      if (!(data instanceof Float32Array)) throw new Error(`model ${name} returned no float logits`);
+      return data;
+    };
+    return new OnnxClassifier(tokenizer, run, Tensor, control, specials.slice(0, 1), specials.slice(1));
+  }
+
+  /** The text's token ids without special tokens, control tokens it spells dropped. */
+  body(text: string): number[] {
+    return this.tokenizer.encode(text, { add_special_tokens: false }).filter((id) => !this.control.has(id));
+  }
+
+  /** Tokens the model sees for `text` alone, special tokens included. */
+  count(text: string): number {
+    return this.prefix.length + this.body(text).length + this.suffix.length;
+  }
+
+  /** Class probabilities for one window of body ids (special tokens added here). */
+  async probs(body: readonly number[]): Promise<number[]> {
+    const ids = [...this.prefix, ...body, ...this.suffix];
+    const dims = [1, ids.length];
+    const out = await this.run({
+      input_ids: new this.Tensor("int64", BigInt64Array.from(ids.map(BigInt)), dims),
+      attention_mask: new this.Tensor("int64", BigInt64Array.from(ids.map(() => 1n)), dims),
+    });
+    return softmax(Array.from(out));
+  }
+}
+
+/** Prompt Guard over OnnxClassifier: overlapping 512-token windows, one P(malicious) per window. */
+export class OnnxPromptGuard implements InjectionScorer {
+  private constructor(
+    private readonly classifier: OnnxClassifier,
+    private readonly cfg: GuardConfig,
+  ) {}
+
+  static async load(modelsDir: string, cfg: GuardConfig): Promise<OnnxPromptGuard> {
+    return new OnnxPromptGuard(await OnnxClassifier.load(modelsDir, cfg.model), cfg);
   }
 
   async scoreChunks(text: string): Promise<number[]> {
-    // encode("") yields just the special tokens, e.g. [CLS] [SEP], whatever this tokenizer uses
-    const specials = this.tokenizer.encode("");
-    const [prefix, suffix] = [specials.slice(0, 1), specials.slice(1)];
-    const body = this.tokenizer.encode(text, { add_special_tokens: false });
-    const room = this.cfg.maxTokens - prefix.length - suffix.length;
-
+    const c = this.classifier;
+    const room = this.cfg.maxTokens - c.prefix.length - c.suffix.length;
     const scores: number[] = [];
-    for (const window of chunkWindows(body, room, this.cfg.overlap)) {
-      const ids = [...prefix, ...window, ...suffix];
-      const dims = [1, ids.length];
-      const out = await this.model({
-        input_ids: new this.TensorCtor("int64", BigInt64Array.from(ids.map(BigInt)), dims),
-        attention_mask: new this.TensorCtor("int64", BigInt64Array.from(ids.map(() => 1n)), dims),
-      });
-      const probs = softmax(Array.from(out.logits.data));
-      const p = probs[this.cfg.maliciousLabelIndex];
+    for (const window of chunkWindows(c.body(text), room, this.cfg.overlap)) {
+      const p = (await c.probs(window))[this.cfg.maliciousLabelIndex];
       if (p === undefined) throw new Error(`model has no class ${this.cfg.maliciousLabelIndex}`);
       scores.push(p);
     }

@@ -55,6 +55,7 @@ export class EntityVault {
   private readonly byKey = new Map<string, string>();
   private readonly byRef = new Map<string, { type: RefType; value: string; display: string }>();
   private readonly counters = new Map<RefType, number>();
+  private readonly publicRefs = new Map<string, string>();
   private slots: Readonly<Record<string, CurrentSlot>> = {};
 
   /** `key`: 32 random bytes per session (later: per profile, from the encrypted store). */
@@ -138,11 +139,56 @@ export class EntityVault {
     return e ? { type: e.type, value: e.display } : null;
   }
 
+  /** Refs created so far, for snapshotting before masking public web search results. */
+  refSnapshot(): Set<string> {
+    return new Set(this.byRef.keys());
+  }
+
+  /**
+   * Registers a non-secret public value tagged from vetted web search output (after Prompt Guard) so
+   * its placeholder can be restored in the final user answer without relaxing wallet/contact privacy.
+   */
+  markPublicValue(rawValue: string, type: Extract<RefType, "AMT" | "TIME" | "TOKEN">, displayText?: string): string {
+    const existed = this.byKey.has(`${type}:${canonical(rawValue, type)}`);
+    const ref = this.refFor(rawValue, type);
+    if (!existed && this.slotFor(rawValue, type) === null) {
+      this.publicRefs.set(ref, (displayText ?? rawValue).trim());
+    }
+    return ref;
+  }
+
+  /** Marks newly minted safe AMT/TIME/TOKEN refs (not present in `before`) as restorable public web refs. */
+  markNewRefsPublic(before: ReadonlySet<string>): void {
+    for (const [ref, entry] of this.byRef) {
+      if (before.has(ref) || entry.type === "SECRET" || entry.type === "ADDR" || entry.type === "TX" || entry.type === "HEX") continue;
+      if (entry.type === "AMT" || entry.type === "TIME" || entry.type === "TOKEN") {
+        if (this.slotFor(entry.value, entry.type) === null && !this.publicRefs.has(ref)) {
+          this.publicRefs.set(ref, entry.display);
+        }
+      }
+    }
+  }
+
+  /** Returns the original display string if `ref` came from vetted public web search results. */
+  publicDisplayOf(ref: string): string | null {
+    return this.publicRefs.get(ref) ?? null;
+  }
+
   /** Values that must never appear in outgoing text (for the gate's last scan). Kept in memory only. */
   sensitiveValues(): { type: RefType | "SLOT"; value: string; slot?: string }[] {
     return [
       ...[...this.byRef.values()].map((e) => ({ type: e.type, value: e.value })),
       ...Object.entries(this.slots).map(([slot, s]) => ({ type: "SLOT" as const, value: s.value, slot })),
     ];
+  }
+
+  /** Wipes all session-scoped refs, slots, and the HMAC key from memory. */
+  wipe(): void {
+    this.byKey.clear();
+    this.byRef.clear();
+    this.counters.clear();
+    this.publicRefs.clear();
+    this.slots = {};
+    this.key.fill(0);
   }
 }

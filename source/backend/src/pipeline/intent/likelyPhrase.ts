@@ -147,7 +147,11 @@ export function looksLikeMnemonic(raw: string, english?: ReadonlySet<string>): b
   return likelyPhraseLevel(raw, english) !== null;
 }
 
-function level(words: readonly PhraseWord[], english: ReadonlySet<string> | undefined): PhraseLevel | null {
+/**
+ * Each word's mark and the list word it is closest to (E: on the list, T: a typo of a list word, R: close
+ * to one but an English word, null: anything else; common English words and 1-2 letter words are null).
+ */
+function markWords(words: readonly PhraseWord[], english: ReadonlySet<string> | undefined): { marks: Mark[]; near: (string | undefined)[] } {
   const marks: Mark[] = [];
   const near: (string | undefined)[] = [];
   const memo = new Map<string, string | undefined>();
@@ -171,6 +175,60 @@ function level(words: readonly PhraseWord[], english: ReadonlySet<string> | unde
       near.push(n);
     }
   }
+  return { marks, near };
+}
+
+/**
+ * Part of a recovery phrase, of any length (goal partial-seed-guard). The 12-word windows above miss a
+ * phrase cut short: 10 of 12 words leave ~2.6e5 candidates after the checksum, seconds to search.
+ *
+ * A run is consecutive words that are on the list or a typo of one (E/T), read through separators and
+ * numbering (readWords, both readings). It may step over one other word (a typo too far from any list
+ * word, a stray token) but never a common English word or a 1-2 letter word (NEVER), and it stops at a sentence end followed by a capital
+ * ("…careful now. Make sure…") or a masked value ("<PERSON_6>, please…" in text bound for the model):
+ * a phrase has none of these, ordinary requests are full of them.
+ *
+ *   "block"  a run of 8+ words, or 6+ words with a cue (seed, recovery, mnemonic, "12 words", …)
+ *   "hold"   a run of exactly 7 words (ordinary requests reach 7 about 0.4% of the time)
+ *
+ * Measured on 8,640 generated partial phrases and the PAWS prompt corpora (Brain
+ * 08-rough/2026-11-28-paws-secret-egress-fix-plan.md): 8+ words of a phrase 100% caught (8: 96.5% block,
+ * 3.5% hold); 1 block and 12 holds in 12,899 ordinary messages, none in the 1,153 parity prompts. A list
+ * of 8+ list words ("apple banana bread…", "swap bridge stake lend borrow…") is blocked too: it can't be
+ * told from a phrase. Returns the run length only,
+ * never the words.
+ */
+export function phraseExposure(raw: string, english?: ReadonlySet<string>): { run: number; level: PhraseLevel | null } {
+  let run = 0;
+  for (const part of raw.split(SENTENCE_END)) {
+    for (const digits of [false, true]) {
+      const words = readWords(part, digits);
+      const { marks } = markWords(words, english);
+      for (let i = 0; i < marks.length; i++) {
+        let n = 0;
+        let bridged = false;
+        for (let j = i; j < marks.length; j++) {
+          const m = marks[j];
+          if (m === "E" || m === "T") n++;
+          else if (!bridged && bridgeable(words[j]!.text) && (marks[j + 1] === "E" || marks[j + 1] === "T")) bridged = true;
+          else break;
+        }
+        run = Math.max(run, n);
+      }
+    }
+  }
+  const level: PhraseLevel | null = run >= 8 || (run >= 6 && PHRASE_CUE.test(raw)) ? "block" : run === 7 ? "hold" : null;
+  return { run, level };
+}
+
+/** A sentence end followed by a capital, or a masked value (<PERSON_1>, <AMT_2>): never inside a phrase. */
+const SENTENCE_END = /(?<=[a-z][.!?])\s+(?=[A-Z<])|<[A-Z]+_\d+>/;
+const PHRASE_CUE = /\b(?:seed|mnemonic|recovery|secret\s+(?:phrase|words?)|backup\s+(?:phrase|words?)|\d{1,2}\s+words?|restore|import)\b/i;
+/** A word a run may step over once: not a common English word, not 1-2 letters. */
+const bridgeable = (w: string) => w.length >= 3 && !NEVER.has(w);
+
+function level(words: readonly PhraseWord[], english: ReadonlySet<string> | undefined): PhraseLevel | null {
+  const { marks, near } = markWords(words, english);
   let found: PhraseLevel | null = null;
   for (let i = 0; i + WINDOW <= marks.length; i++) {
     const m = marks.slice(i, i + WINDOW);
