@@ -15,9 +15,10 @@
  *   PAWS_VOICE_INPUT        ffmpeg input device (macOS default ":0", Linux "default"; Windows: required)
  *   PAWS_FFMPEG_BIN         ffmpeg (default `ffmpeg` on PATH)
  */
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { VOICE_MAX_SECONDS, VOICE_SAMPLE_RATE } from "./schema";
 
 export const WHISPER_SAMPLE_RATE = VOICE_SAMPLE_RATE;
@@ -51,15 +52,48 @@ export const WHISPER_BASE = {
   sha1: "465707469ff3a37a2b9b8d8f89f2f99de7299dac",
 } as const;
 
-/** PAWS fine-tuned Whisper Base (F16, not quantized), published as a GitHub release asset on MODEL_RELEASE. */
+/**
+ * PAWS fine-tuned Whisper Base (F16, not quantized), bundled in the repo as two parts under GitHub's 100 MB file
+ * limit (models/whisper/<fileName>.part0 + .part1, Git LFS). Joined next to them on first use and checked against
+ * `bytes` and `sha256`; nothing is downloaded.
+ */
 export const WHISPER_PAWS = {
   name: "Whisper Base (PAWS fine-tuned)",
   parameters: "74 M",
   fileName: "ggml-base-paws.bin",
-  asset: "ggml-base-paws.bin",
+  parts: ["ggml-base-paws.bin.part0", "ggml-base-paws.bin.part1"],
   bytes: 147_951_482,
   sha256: "b103f43289642a67ed05ef6cbe4149f78f0e77c3db8d92b674e235e4e6982f8e",
 } as const;
+
+const bundledParts = (modelPath: string) => WHISPER_PAWS.parts.map((p) => join(dirname(modelPath), p));
+
+/** Whether the bundled parts of the PAWS model are next to `modelPath` (an LFS pointer fails the join's checks). */
+export const hasBundledWhisper = (modelPath: string): boolean => bundledParts(modelPath).every((p) => existsSync(p));
+
+/**
+ * Joins the bundled parts into `modelPath` once. Throws when the joined file isn't exactly the pinned model (it is
+ * deleted); returns false when the parts aren't there.
+ */
+export function installBundledWhisper(modelPath: string): boolean {
+  if (existsSync(modelPath)) return true;
+  if (!hasBundledWhisper(modelPath)) return false;
+  const tmp = `${modelPath}.joining`;
+  const h = createHash("sha256");
+  writeFileSync(tmp, "");
+  for (const part of bundledParts(modelPath)) {
+    const b = readFileSync(part);
+    h.update(b);
+    appendFileSync(tmp, b);
+  }
+  const sha = h.digest("hex");
+  if (sha !== WHISPER_PAWS.sha256) {
+    rmSync(tmp, { force: true });
+    throw new Error(`the bundled ${WHISPER_PAWS.name} parts join to SHA-256 ${sha}, expected ${WHISPER_PAWS.sha256} (Git LFS pointers? run: git lfs pull)`);
+  }
+  renameSync(tmp, modelPath);
+  return true;
+}
 
 /**
  * The Spanish-to-English translator: Helsinki-NLP's Opus-MT es→en (MarianMT, about 77 M parameters, Apache-2.0)
@@ -121,7 +155,7 @@ export function voiceConfig(modelsDir: string, env: NodeJS.ProcessEnv = process.
   return {
     implementation: "whisper.cpp",
     whisperBin: env.PAWS_WHISPER_BIN || resolveWhisperBin(modelsDir),
-    modelPath: existsSync(pawsModelPath) ? pawsModelPath : baseModelPath,
+    modelPath: existsSync(pawsModelPath) || hasBundledWhisper(pawsModelPath) ? pawsModelPath : baseModelPath,
     translatorDir: join(modelsDir, ...TRANSLATOR.id.split("/")),
     modelsDir,
     language: "en",

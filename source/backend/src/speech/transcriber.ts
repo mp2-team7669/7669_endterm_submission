@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { z } from "zod";
 import { checkWav, firstLine, isMissing, runProcess, SpeechError, type Run } from "./audio";
-import { WHISPER_BASE, WHISPER_PAWS, type VoiceConfig } from "./config";
+import { installBundledWhisper, WHISPER_BASE, WHISPER_PAWS, type VoiceConfig } from "./config";
 
 export interface TranscriptionResult {
   status: "success" | "empty" | "error";
@@ -54,13 +54,20 @@ export function whisperArgs(cfg: Pick<VoiceConfig, "modelPath" | "threads" | "gp
 }
 
 /**
- * The model file is there and is Whisper Base: exactly its published size (a truncated download or another model
- * fails here; `pnpm harness models pull whisper` also checks its SHA-256).
+ * The model file is there and is the expected Whisper: exactly its published size (a truncated download or another
+ * model fails here). The bundled PAWS model is first joined from its parts, checked against its SHA-256.
  */
 export function checkModel(cfg: Pick<VoiceConfig, "modelPath">): void {
   const isPaws = cfg.modelPath.endsWith(WHISPER_PAWS.fileName);
   const m = isPaws ? WHISPER_PAWS : WHISPER_BASE;
   const pull = "pnpm harness models pull whisper";
+  if (isPaws) {
+    try {
+      installBundledWhisper(cfg.modelPath);
+    } catch (e) {
+      throw new SpeechError("model_missing", e instanceof Error ? e.message : String(e));
+    }
+  }
   if (!existsSync(cfg.modelPath)) {
     throw new SpeechError("model_missing", `The ${m.name} model is not installed (${cfg.modelPath}). Get it once with: ${pull} (about ${Math.round(m.bytes / 2 ** 20)} MiB).`);
   }

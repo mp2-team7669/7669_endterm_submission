@@ -438,7 +438,8 @@ async function models(args: Args): Promise<number> {
   if ((!isSecurityAlias && !isModelName && !["whisper", "translator", "docreader"].includes(what)) || args.pos.length > 2) {
     throw new UsageError(usage);
   }
-  // every install/download is a yes typed at the terminal
+  if (what === "whisper") return (await pullWhisper()) ? EXIT.ok : EXIT.declined; // bundled: nothing to download
+  // every download is a yes typed at the terminal
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("downloading a model needs an interactive terminal: each download asks first");
   const term = new Terminal();
   try {
@@ -449,7 +450,7 @@ async function models(args: Args): Promise<number> {
       printModels(runConfig(args));
       return ok ? EXIT.ok : EXIT.declined;
     }
-    const pull = what === "whisper" ? pullWhisper(term) : what === "translator" ? pullTranslator(term) : pullDocreader(term);
+    const pull = what === "translator" ? pullTranslator(term) : pullDocreader(term);
     return (await pull) ? EXIT.ok : EXIT.declined;
   } finally {
     term.close();

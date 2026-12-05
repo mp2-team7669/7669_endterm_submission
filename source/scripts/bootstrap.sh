@@ -358,19 +358,17 @@ if [[ ${#MISSING[@]} -eq 0 ]]; then ok "Prompt Guard, tool guard and alignment j
 else warn "missing: ${MISSING[*]}; run: git sparse-checkout add models (if this is a sparse checkout), then git lfs pull --include=\"models/**\""; fi
 
 # ---------------------------------------------------------------- Voice models
-# Whisper Base (141 MiB) and, for Spanish, the Opus-MT translator (431 MiB); each pull asks for a typed
-# yes and keeps a file only if its SHA-256 matches, so --yes never downloads them either.
+# The PAWS Whisper Base is bundled in models/whisper/ (two Git LFS parts): joined and SHA-256 checked, no download.
+# For Spanish, the Opus-MT translator (431 MiB) is downloaded only after a typed yes, so --yes never downloads it.
 if [[ $APP_ONLY -eq 0 ]]; then
-  bold "Voice models (models/, never committed)"
+  bold "Voice models"
+  pnpm harness models pull whisper || warn "not installed; run: git lfs pull && pnpm harness models pull whisper"
   if [[ -t 0 && -t 1 && $ASSUME_YES -eq 0 ]]; then
-    if confirm "Check for and download the voice models now? (Whisper Base 141 MiB; Spanish translator 431 MiB; each asks first)"; then
-      pnpm harness models pull whisper || warn "not installed; re-run: pnpm harness models pull whisper"
+    if confirm "Download the Spanish translator now? (431 MiB; asks first)"; then
       pnpm harness models pull translator || warn "not installed; re-run: pnpm harness models pull translator"
     else
-      warn "skipped; get them later with: pnpm harness models pull whisper (and translator, for Spanish)"
+      warn "skipped; get it later with: pnpm harness models pull translator"
     fi
-  else
-    warn "not an interactive run; get them later with: pnpm harness models pull whisper (and translator, for Spanish)"
   fi
 fi
 

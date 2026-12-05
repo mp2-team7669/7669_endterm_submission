@@ -21,7 +21,7 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { TRANSLATOR, translatorUrl, voiceConfig, WHISPER_BASE, WHISPER_PAWS, type PinnedFile } from "../../src/speech/config";
+import { installBundledWhisper, TRANSLATOR, translatorUrl, voiceConfig, WHISPER_BASE, WHISPER_PAWS, type PinnedFile } from "../../src/speech/config";
 import { switchMode, toolGuardConfig, type SecurityConfig, type SwitchName } from "../../src/security/switches";
 import { loadConfig, MODELS_DIR, REPO_ROOT } from "../paws/context";
 import type { Args } from "./args";
@@ -101,39 +101,24 @@ export async function verifyFile(path: string, want: { bytes: number; sha256: st
 }
 
 /**
- * PAWS fine-tuned Whisper Base for /voice, after a typed yes: downloaded from the private GitHub release
- * MODEL_RELEASE (`gh`), then checked against its size and SHA-256; a file that doesn't match is deleted.
- * Nothing is downloaded at startup.
+ * PAWS fine-tuned Whisper Base for /voice: joined from the parts bundled in the repo (models/whisper/), then checked
+ * against its size and SHA-256. Nothing is downloaded.
  */
-export async function pullWhisper(term: Terminal, download: (asset: string, to: string) => Promise<void> = ghDownload): Promise<boolean> {
+export async function pullWhisper(): Promise<boolean> {
   const m = WHISPER_PAWS;
   const modelPath = join(dirname(voiceConfig(MODELS_DIR).modelPath), m.fileName);
-  if (existsSync(modelPath)) {
-    const v = await verifyFile(modelPath, m);
-    console.log(v.ok ? `${m.name} is already installed and verified (${modelPath}).` : `${modelPath} exists but is not ${m.name} (${v.why}). Delete it and pull again.`);
-    return v.ok;
-  }
-  console.log(`${m.name} (multilingual, ${m.parameters} parameters, ggml F16) for voice input: ${(m.bytes / 2 ** 20).toFixed(0)} MiB (${m.bytes.toLocaleString("en")} bytes), from ${MODEL_RELEASE.repo}@${MODEL_RELEASE.tag}, to ${modelPath}.`);
-  console.log("Speech is transcribed on this computer with it; no audio is ever uploaded.");
-  if (!(await term.confirm("Download it now?"))) return false;
-  mkdirSync(dirname(modelPath), { recursive: true });
-  const part = `${modelPath}.part`;
   try {
-    await download(m.asset, part);
+    if (!installBundledWhisper(modelPath)) {
+      console.log(`${m.name} is not bundled here: ${m.parts.join(" and ")} are missing from ${dirname(modelPath)} (git lfs pull).`);
+      return false;
+    }
   } catch (e) {
-    rmSync(part, { force: true });
-    console.log(`Could not download ${m.name}: ${e instanceof Error ? e.message : String(e)}`);
+    console.log(`Could not install ${m.name}: ${e instanceof Error ? e.message : String(e)}`);
     return false;
   }
-  const v = await verifyFile(part, m);
-  if (!v.ok) {
-    rmSync(part, { force: true });
-    console.log(`The downloaded file is not ${m.name} (${v.why}) and was deleted. Try again.`);
-    return false;
-  }
-  renameSync(part, modelPath);
-  console.log(`${m.name} installed and verified (SHA-256).`);
-  return true;
+  const v = await verifyFile(modelPath, m);
+  console.log(v.ok ? `${m.name} is installed and verified (${modelPath}).` : `${modelPath} exists but is not ${m.name} (${v.why}). Delete it and pull again.`);
+  return v.ok;
 }
 
 /**

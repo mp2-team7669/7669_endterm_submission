@@ -18,7 +18,7 @@
 //                Found as: PAWS_WHISPER_BIN, models/whisper/bin/whisper-cli, models/whisper/whisper-cli, then PATH.
 //                TODO(security): the release zip and the git tag are not checked against a pinned hash.
 //   ffmpeg       brew install ffmpeg · sudo apt install ffmpeg · winget install Gyan.FFmpeg (the OS scripts ask)
-//   models       pnpm harness models pull whisper     (Whisper Base, 141 MiB -> models/whisper/ggml-base.bin)
+//   models       pnpm harness models pull whisper     (PAWS Whisper Base, bundled in models/whisper/ as two parts: joined and checked, no download)
 //                pnpm harness models pull translator  (optional, Spanish only, 431 MiB)
 //                Each asks for a typed yes and keeps the file only if its SHA-256 matches; --yes never downloads.
 //   settings     PAWS_WHISPER_THREADS (default min(4, cores)), PAWS_WHISPER_GPU=1 (default CPU only),

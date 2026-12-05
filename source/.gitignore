@@ -34,8 +34,11 @@ paws_dual_guard_repaired/*
 backend/native/
 /third_party/ows-core/
 
-# Local models (downloaded / exported, never committed)
-/models/
+# Local models (downloaded / exported, never committed), except the bundled PAWS Whisper parts (Git LFS)
+/models/*
+!/models/whisper/
+/models/whisper/*
+!/models/whisper/ggml-base-paws.bin.part[0-9]
 
 # Local CLI state (the alignment judge's instructions cache)
 .paws-local/

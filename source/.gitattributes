@@ -1,3 +1,4 @@
+# The bundled PAWS Whisper model, split under GitHub's 100 MB limit (speech/config.ts WHISPER_PAWS)
 *.sh   text eol=lf
 *.ps1  text eol=crlf
 *.mjs  text eol=lf
