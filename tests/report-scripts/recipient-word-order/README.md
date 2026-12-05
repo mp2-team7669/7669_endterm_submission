@@ -83,7 +83,7 @@ Fix: `f1308697` (v2: `223c6ae2`). Full output: `run-0f0de0c.log`, `run-23852de7.
 **"My friend X" is only partly fixed.** On `main`, `my friend bob` works because the tagger recognises "bob". When
 the tagger misses the lowercase name, the recipient becomes `friend` and the name is dropped. This matches the fix's
 own stated limitation, and no test covers "to my friend X". A probe of `main`'s classifier on
-`send 0.001 eth to my friend <name>` gave recipient `friend` for **lalan, kim, max, tom, will, rose**. It gave the
+`send 0.001 eth to my friend <name>` gave recipient `friend` for **meera, kim, max, tom, will, rose**. It gave the
 right name for bob, ravi, sam, anu, joe, dev and mark. The name-first form (`send <name> 0.001 eth`) gave the right
 name for all of these except `will` (no recipient). The result is still not a wrong payment: "friend" matches no
 contact, so the app asks for an address.
