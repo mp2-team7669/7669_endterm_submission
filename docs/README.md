@@ -209,5 +209,4 @@ Building an installer for each OS: [source/build/README.md](../source/build/READ
 |---|---|
 | Runtime | Node ≥ 24.5 (`source/.nvmrc` pins 25.8.2), pnpm, Rust for the Tauri shell; no GPU |
 | Local security models | ≈ 400 MB in `source/backend/assets/models/` (intent encoder, token tagger, prompt guard, tool guard, alignment judge); all run on CPU through ONNX |
-| Building the desktop app | Linux: 8 GB RAM, ≈ 30 GB free disk, ≈ 1 hour the first time. Windows: 16 GB RAM (≈ 8 GB free during the Rust build), ≈ 30 GB free disk |
 | Network | Ethereum Sepolia RPC for chain reads; the LLM is reached through NEAR AI (via the PAWS Routstr node or the user's own key) over Tor |
