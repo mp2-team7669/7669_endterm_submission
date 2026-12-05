@@ -10,7 +10,9 @@
  *
  * Detected:
  *   mnemonic      12 or more words in a row with at most one that isn't BIP-39 English
- *                 (cut-short phrases and one typo still count)
+ *                 (cut-short phrases and one typo still count). Words are read through disguises
+ *                 (readWords: look-alike letters, invisible characters, digits for letters, spaced
+ *                 letters); 12+ list words run together without spaces also count.
  *   private_key   64 hex characters without 0x; or 0x + 64 hex within 4 words after a context
  *                 word (private key, privkey, pk, secret, seed, mnemonic, import). Otherwise
  *                 0x + 64 hex is a transaction hash and is left alone.
@@ -35,7 +37,9 @@ export interface ScrubResult {
   toRawSpan(start: number, end: number): [number, number];
 }
 
-const BIP39 = new Set<string>(bip39.words);
+/** The BIP-39 English list, in order (a word's index is its 11-bit value). */
+export const BIP39_WORDS: readonly string[] = bip39.words;
+const BIP39 = new Set<string>(BIP39_WORDS);
 export const MIN_MNEMONIC_WORDS = 12;
 const CONTEXT_WINDOW = 4;
 
@@ -45,21 +49,142 @@ interface Hit {
   kind: SecretKind;
 }
 
+// ---------- reading words through disguises (goal seed-typo-guard, layer 0) ----------
+
+/** Cyrillic and Greek letters that look like Latin ones (lowercase; capitals are lowercased first). */
+const LOOK_ALIKE: Record<string, string> = {
+  а: "a", в: "b", е: "e", ё: "e", к: "k", м: "m", н: "h", о: "o", р: "p", с: "c", т: "t", у: "y", х: "x",
+  і: "i", ї: "i", ј: "j", ѕ: "s", ԁ: "d", ԛ: "q", ԝ: "w", һ: "h", ı: "i",
+  α: "a", β: "b", ε: "e", η: "n", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", υ: "u", χ: "x", ω: "w",
+};
+/** Digits typed for letters ("winn3r", "4bandon"), read as letters only in readWords(raw, true). */
+const DIGIT_LETTER: Record<string, string> = { "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t" };
+const INVISIBLE = /^\p{Cf}$/u;
+/** A run of ASCII letters and digits that is a hex value (an address, hash, key): its digits stay digits. */
+const HEX_RUN = /^(?:0x)?[0-9a-f]+$/i;
+/** Single letters this many or more, one space apart ("l e g a l"), are read as one word. */
+const SPACED_MIN = 4;
+
+/** A word for phrase matching: plain a-z, and where it is in the raw text. */
+export interface PhraseWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** The plain a-z letters a character reads as ("" when it reads as none). */
+function lettersOf(ch: string): string {
+  const lower = ch.toLowerCase();
+  if (LOOK_ALIKE[lower]) return LOOK_ALIKE[lower];
+  const plain = ch.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  return /^[a-z]+$/.test(plain) ? plain : "";
+}
+
+/**
+ * The message's words as plain a-z, each with its span in `raw`. Look-alike letters, accents,
+ * full-width and styled letters read as plain ones; invisible characters (\p{Cf}) are skipped inside
+ * a word; spaced single letters join. With `digits`, a digit in a word that has letters reads as
+ * a letter ("winn3r", "4bandon"), except in hex values; without, digits break words
+ * ("abandon1ability" is two words).
+ */
+export function readWords(raw: string, digits = false): PhraseWord[] {
+  // characters with their raw spans: a letter (its plain letters), a digit that may be a letter, an
+  // invisible one, or a break
+  type Ch = { kind: "letter" | "digit" | "skip" | "break"; out: string; start: number; end: number };
+  const chars: Ch[] = [];
+  for (let i = 0; i < raw.length; ) {
+    const ch = String.fromCodePoint(raw.codePointAt(i)!);
+    const start = i;
+    i += ch.length;
+    const letters = lettersOf(ch);
+    if (letters) chars.push({ kind: "letter", out: letters, start, end: i });
+    else if (DIGIT_LETTER[ch]) chars.push({ kind: "digit", out: DIGIT_LETTER[ch], start, end: i });
+    else if (INVISIBLE.test(ch)) chars.push({ kind: "skip", out: "", start, end: i });
+    else chars.push({ kind: "break", out: "", start, end: i });
+  }
+  // a digit reads as a letter only when asked, in a word that has letters, outside hex values
+  // ("0xab12ab12…" must not read as "abl abl…")
+  for (let a = 0; a < chars.length; ) {
+    if (chars[a]!.kind === "break") {
+      a++;
+      continue;
+    }
+    let b = a;
+    while (b < chars.length && chars[b]!.kind !== "break") b++;
+    const run = chars.slice(a, b).filter((c) => c.kind !== "skip");
+    const letters = run.some((c) => c.kind === "letter");
+    const hex = HEX_RUN.test(run.map((c) => raw.slice(c.start, c.end)).join(""));
+    for (const c of run) if (c.kind === "digit" && (!digits || !letters || hex)) c.kind = "break";
+    a = b;
+  }
+  // words: letters (and letter-digits), invisible characters skipped, anything else breaks
+  const words: PhraseWord[] = [];
+  let cur: PhraseWord | null = null;
+  for (const c of chars) {
+    if (c.kind === "letter" || c.kind === "digit") {
+      if (cur) {
+        cur.text += c.out;
+        cur.end = c.end;
+      } else cur = { text: c.out, start: c.start, end: c.end };
+    } else if (c.kind === "break") {
+      if (cur) words.push(cur);
+      cur = null;
+    }
+  }
+  if (cur) words.push(cur);
+  // "l e g a l": single letters one space apart become one word
+  const out: PhraseWord[] = [];
+  for (let k = 0; k < words.length; ) {
+    let j = k;
+    while (j + 1 < words.length && words[j]!.text.length === 1 && words[j + 1]!.text.length === 1 && /^\s$/u.test(raw.slice(words[j]!.end, words[j + 1]!.start))) j++;
+    if (j - k + 1 >= SPACED_MIN) {
+      out.push({ text: words.slice(k, j + 1).map((w) => w.text).join(""), start: words[k]!.start, end: words[j]!.end });
+    } else for (let x = k; x <= j; x++) out.push(words[x]!);
+    k = j + 1;
+  }
+  return out;
+}
+
+/** How many list words a long run of letters splits into exactly ("legalwinnerthank…"), or 0. */
+function listWordsIn(run: string): number {
+  const best = new Array<number>(run.length + 1).fill(-1);
+  best[0] = 0;
+  for (let i = 0; i < run.length; i++) {
+    if (best[i]! < 0) continue;
+    for (let n = 3; n <= 8 && i + n <= run.length; n++) if (BIP39.has(run.slice(i, i + n))) best[i + n] = Math.max(best[i + n]!, best[i]! + 1);
+  }
+  return Math.max(0, best[run.length]!);
+}
+
 // ---------- detectors (each returns raw-text spans) ----------
 
 /**
  * 12+ words in a row with at most ONE word that isn't on the BIP-39 list: pasted phrases are
  * often cut short or have a typo, and a leaked phrase costs far more than a false alarm.
- * Words are runs of ASCII letters; numbering and punctuation between them ("1. abandon, 2. ability")
- * don't break a run. The flagged span covers the run, including the odd word when it is needed
- * to reach 12 (a typo in the first or last word).
+ * Numbering and punctuation between words ("1. abandon, 2. ability") don't break a run. The
+ * message is read twice (digits as breaks, then digits as letters) so "abandon1ability…" and
+ * "winn3r" are both read. The flagged span covers the run, including the odd word when it is
+ * needed to reach 12 (a typo in the first or last word).
  */
 function findMnemonics(raw: string): Hit[] {
-  const words = [...raw.matchAll(/[A-Za-z]+/g)].map((m) => ({
-    start: m.index,
-    end: m.index + m[0].length,
-    valid: BIP39.has(m[0].toLowerCase()),
-  }));
+  const hits = [...phraseRuns(readWords(raw)), ...phraseRuns(readWords(raw, true))];
+  // pieces of one phrase separated only by spaces, numbering or punctuation become one span
+  hits.sort((x, y) => x.start - y.start);
+  const merged: Hit[] = [];
+  for (const h of hits) {
+    const prev = merged.at(-1);
+    if (prev && h.start <= prev.end + 32 && !/[A-Za-z]/.test(raw.slice(prev.end, h.start))) prev.end = Math.max(prev.end, h.end);
+    else merged.push({ ...h });
+  }
+  return merged;
+}
+
+/** The phrase spans in one reading of the message. */
+function phraseRuns(read: readonly PhraseWord[]): Hit[] {
+  const words = read.map((w) => ({ start: w.start, end: w.end, valid: BIP39.has(w.text) }));
+  const hits: Hit[] = [];
+  // 12+ list words run together ("legalwinnerthank…")
+  for (const w of read) if (w.text.length >= 3 * MIN_MNEMONIC_WORDS && listWordsIn(w.text) >= MIN_MNEMONIC_WORDS) hits.push({ start: w.start, end: w.end, kind: "mnemonic" });
   // maximal runs of valid words, as [first, last] word indices
   const runs: [number, number][] = [];
   for (let i = 0; i < words.length; ) {
@@ -72,7 +197,6 @@ function findMnemonics(raw: string): Hit[] {
     runs.push([i, j]);
     i = j + 1;
   }
-  const hits: Hit[] = [];
   const add = (first: number, last: number) => hits.push({ start: words[first]!.start, end: words[last]!.end, kind: "mnemonic" });
   const len = (r: [number, number]) => r[1] - r[0] + 1;
   for (const [k, run] of runs.entries()) {
@@ -89,15 +213,7 @@ function findMnemonics(raw: string): Hit[] {
       else if (a > 0) add(a - 1, b);
     }
   }
-  // pieces of one phrase separated only by spaces, numbering or punctuation become one span
-  hits.sort((x, y) => x.start - y.start);
-  const merged: Hit[] = [];
-  for (const h of hits) {
-    const prev = merged.at(-1);
-    if (prev && h.start <= prev.end + 32 && !/[A-Za-z]/.test(raw.slice(prev.end, h.start))) prev.end = Math.max(prev.end, h.end);
-    else merged.push({ ...h });
-  }
-  return merged;
+  return hits;
 }
 
 const BARE_HEX64 = /(?<![0-9A-Za-z])[0-9a-fA-F]{64}(?![0-9A-Za-z])/g;

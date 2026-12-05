@@ -20,8 +20,24 @@
  * Both are optional in the schema only so configs written before them still type-check; defaults
  * and resolveConfig always fill them. Read them with switchMode() and pipelineOptions().
  */
+import type { TcbStatus } from "@phala/dcap-qvl";
 import { z } from "zod";
 import { Approval } from "../tx/approvals";
+
+/** TCB statuses that may be listed in attestation.acceptedTcb (each one a @phala/dcap-qvl TcbStatus; llm/dcap.ts). */
+export const TCB_STATUSES = [
+  "UpToDate",
+  "SWHardeningNeeded",
+  "ConfigurationNeeded",
+  "ConfigurationAndSWHardeningNeeded",
+  "OutOfDate",
+  "OutOfDateConfigurationNeeded",
+  "Revoked",
+  "TDRelaunchAdvised",
+  "TDRelaunchAdvisedConfigurationNeeded",
+  "Unknown",
+] as const satisfies readonly TcbStatus[];
+export const DEFAULT_ACCEPTED_TCB: readonly TcbStatus[] = ["UpToDate"];
 
 export const SWITCHES = [
   "prompt_guard_input",
@@ -54,6 +70,18 @@ export const PipelineOptions = z.strictObject({
   pendingTtlMs: z.number().int().min(10_000),
   /** NEAR AI Cloud model ids. The fallback is used only when the main model is unavailable, never for a bad answer. */
   models: z.strictObject({ main: z.string().min(1), fallback: z.string().min(1) }),
+  /**
+   * Session memory (the app's pipeline/harness/memory/). A convenience, not a security stage, so not a
+   * switch. Optional, each field too: defaults come from sessionMemoryOptions().
+   */
+  sessionMemory: z
+    .strictObject({
+      enabled: z.boolean(),
+      windowTurns: z.number().int().min(1).max(20),
+      retentionMs: z.number().int().min(60_000).max(30 * 86_400_000),
+    })
+    .partial()
+    .optional(),
 });
 export type PipelineOptions = z.infer<typeof PipelineOptions>;
 
@@ -66,6 +94,14 @@ export const DEFAULT_PIPELINE_OPTIONS: PipelineOptions = {
   pendingTtlMs: 600_000,
   models: { main: "z-ai/glm-5.3-flash", fallback: "Qwen/Qwen3.6-35B-A3B-FP8" },
 };
+
+export interface SessionMemoryOptions {
+  enabled: boolean;
+  windowTurns: number;
+  retentionMs: number;
+}
+
+export const DEFAULT_SESSION_MEMORY: SessionMemoryOptions = { enabled: true, windowTurns: 5, retentionMs: 86_400_000 };
 
 export const SecurityConfig = z.object({
   switches: z.object({
@@ -133,6 +169,12 @@ export const SecurityConfig = z.object({
   }),
   /** Harness pipeline options (not security switches). See PipelineOptions. */
   pipeline: PipelineOptions.optional(),
+  /**
+   * NEAR AI attestation (llm/attest.ts, llm/dcap.ts). Not a switch: DCAP verification always runs. Only the TCB
+   * statuses accepted for a verified quote can be set; an empty list refuses every quote. Read by the sidecar
+   * from this file only. Optional so older configs still parse (then DEFAULT_ACCEPTED_TCB).
+   */
+  attestation: z.strictObject({ acceptedTcb: z.array(z.enum(TCB_STATUSES)) }).optional(),
 });
 export type SecurityConfig = z.infer<typeof SecurityConfig>;
 
@@ -169,6 +211,7 @@ export const DEFAULT_CONFIG: SecurityConfig = {
     maxLlmRetries: 2,
   },
   pipeline: DEFAULT_PIPELINE_OPTIONS,
+  attestation: { acceptedTcb: [...DEFAULT_ACCEPTED_TCB] },
 };
 
 /** A switch's mode. A config built before the switch existed counts as "on" (the safe default). */
@@ -184,6 +227,11 @@ export function switchModes(cfg: SecurityConfig): Record<SwitchName, Mode> {
 /** The pipeline options, with the defaults for any a config built before them lacks. */
 export function pipelineOptions(cfg: SecurityConfig): PipelineOptions {
   return { ...DEFAULT_PIPELINE_OPTIONS, ...cfg.pipeline };
+}
+
+/** The effective session-memory options (defaults filled in). */
+export function sessionMemoryOptions(cfg: SecurityConfig): SessionMemoryOptions {
+  return { ...DEFAULT_SESSION_MEMORY, ...cfg.pipeline?.sessionMemory };
 }
 
 /**
@@ -203,6 +251,8 @@ export const ALWAYS_ON: Record<string, string> = {
   draft_check: "a prepared draft must always match the approved proposal.",
   tor: "the LLM is only ever reached over Tor; there is no direct fallback.",
   llm_tor: "the LLM is only ever reached over Tor; there is no direct fallback.",
+  attestation: 'nothing is sent to NEAR AI before its TDX quote passes DCAP verification. Set the accepted TCB statuses in "attestation" instead.',
+  dcap: 'nothing is sent to NEAR AI before its TDX quote passes DCAP verification. Set the accepted TCB statuses in "attestation" instead.',
 };
 
 export type SwitchSource = "default" | "file" | "env" | "flag";

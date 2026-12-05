@@ -7,7 +7,7 @@
  * asset is validated with zod and cross-checked (same labels everywhere, matching dimensions).
  */
 import { ASSET_FILES, type AssetSource } from "./assets";
-import { DecisionConfig, decide, finalProbs, oodDistance, softmax, type Decision } from "./decision";
+import { DecisionConfig, decide, decideKept, DroppedIntents, finalProbs, oodDistance, softmax, type Decision } from "./decision";
 import { OnnxEncoder, type Encoder, type EncoderOptions } from "./encoder";
 import { Heads, HeadsFile } from "./heads";
 import { LexicalFile, LexicalModel } from "./lexical";
@@ -22,6 +22,8 @@ export interface Classification {
   probs: Float64Array;
   distance: number;
   decision: Decision & { parent: string };
+  /** classifyKept only: the dropped labels' probabilities before renormalising (audit only). */
+  dropped?: Record<string, number>;
 }
 
 export class IntentModel {
@@ -30,6 +32,8 @@ export class IntentModel {
     private readonly heads: Heads,
     private readonly lexical: LexicalModel,
     readonly config: DecisionConfig,
+    /** config/dropped_intents.json */
+    readonly dropped: readonly string[] = [],
   ) {}
 
   get labels(): readonly string[] {
@@ -42,10 +46,11 @@ export class IntentModel {
 
   /** Load from assets; `encoder` lets tests inject a fake instead of the ONNX model. */
   static async load(assets: AssetSource, opts: EncoderOptions & { encoder?: Encoder } = {}): Promise<IntentModel> {
-    const [heads, lexical, config, encoder] = await Promise.all([
+    const [heads, lexical, config, dropped, encoder] = await Promise.all([
       assets.json(ASSET_FILES.heads).then((j) => new Heads(HeadsFile.parse(j))),
       assets.json(ASSET_FILES.lexical).then((j) => new LexicalModel(LexicalFile.parse(j))),
       assets.json(ASSET_FILES.decision).then((j) => DecisionConfig.parse(j)),
+      assets.json(ASSET_FILES.dropped).then((j) => DroppedIntents.parse(j).dropped_intents),
       opts.encoder ? Promise.resolve(opts.encoder) : OnnxEncoder.load(assets, opts),
     ]);
     const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -60,7 +65,8 @@ export class IntentModel {
       if (!heads.labels.includes(l)) throw new Error(`decision_config.json refers to unknown intent ${l}`);
     }
     if (encoder instanceof OnnxEncoder) await encoder.warmUp();
-    return new IntentModel(encoder, heads, lexical, config);
+    for (const l of dropped) if (!heads.labels.includes(l)) throw new Error(`dropped_intents.json names unknown intent ${l}`);
+    return new IntentModel(encoder, heads, lexical, config, dropped);
   }
 
   async classify(normalisedText: string): Promise<Classification> {
@@ -79,6 +85,14 @@ export class IntentModel {
       distance,
       decision: { ...decision, parent: this.heads.leafToParent[decision.intent]! },
     };
+  }
+
+  /** classify() as the app uses it: with config/dropped_intents.json applied. The parity test checks classify() itself. */
+  async classifyKept(normalisedText: string): Promise<Classification> {
+    const c = await this.classify(normalisedText);
+    if (!this.dropped.length) return c;
+    const { probs, dropped, decision } = decideKept(c.probs, c.distance, this.heads.labels, this.config, this.dropped);
+    return { ...c, probs, decision: { ...decision, parent: this.heads.leafToParent[decision.intent]! }, dropped };
   }
 
   /** For tests: the lexical model's raw features. */

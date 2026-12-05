@@ -1,24 +1,31 @@
+// @pipeline masking
 /**
- * The toLlm() masking gate (docs/tasks/harness-pipeline.md §5). ALWAYS ON: not a switch.
+ * The toLlm() masking gate (docs/tasks/harness-pipeline.md §5, docs/tasks/masking-fix.md). ALWAYS ON: not a switch.
  *
  * Every string or object that goes to the LLM, the alignment API, or any other off-device model
  * passes through toLlm(). It is the only way to make a MaskedText, and the LLM transport accepts
  * nothing else.
  *
- *   1. the current request's slot spans (user prompt only)  -> {{slot.recipient}}
- *        verified token symbols and recurrence words stay visible
- *   2. the normaliser's entities                             -> refs from the EntityVault
- *        ADDR / ENS / TXHASH / HEX -> ADDR_3fa2 / ENS_91bc / TX_07de / HEX_5d10 (or the slot ref)
- *        AMT  -> <AMT_1>, keeping the unit ("$50" -> "<AMT_1> USD", "12%" -> "<AMT_1> percent")
- *        TIME -> <TIME_1> when it has digits ("today" stays);  RECUR stays visible, time of day masked
- *        TOKEN -> visible if verified (swap/sepolia.json + chain/config.ts), else <TOKEN_1>
- *        URL  -> kept; addresses inside it are caught by step 3
- *   3. a regex pass for what the normaliser missed (hex inside URLs, odd spacing, JSON fields)
- *   4. the last scan: 0x40-hex, 0x64-hex, ENS names, secret-like text, and known slot values.
- *      Anything left -> MaskingRefused, and nothing is sent. The error names kinds, never values.
+ * ONE PASS over the original text: every value to hide is first claimed as a span [start, end) of
+ * the original string; overlaps are settled by rank; then the text is rewritten once, from the last
+ * span to the first. Nothing reads text another step has already rewritten.
  *
- * Contact names are never sent: a name is a slot (recipient_name) and becomes {{slot.recipient_name}};
- * addresses may carry a label ("saved contact" / "new address") from labelOf().
+ *   rank 0-4 (reserved: nothing may cut into them)
+ *        API-key-shaped secret                 -> <SECRET_1>
+ *        a URL in the user's words              -> https://host/<URL_1>  (host visible; elsewhere URLs stay)
+ *        0x + 64 / 40 / 4+ hex, bare 20+ hex    -> TX_07de / ADDR_3fa2 / HEX_5d10 (or the slot ref);
+ *                                                  zero-width characters between the digits are ignored
+ *        ENS and look-alike name services       -> ENS_91bc
+ *   rank 5-7  email, @handle, phone / 8-15 digits, "account 2"  -> <EMAIL_1> <HANDLE_1> <PHONE_1> <ACCT_1>
+ *   rank 8    the current request's slot spans  -> {{slot.recipient}} (verified tokens, recurrence words visible)
+ *   rank 9    names, in the user's words only    -> <PERSON_1> or the slot ref (names.ts)
+ *   rank 10   the normaliser's entities          -> <AMT_1> (unit kept: "$50" -> "<AMT_1> USD"), <TIME_1>, <TOKEN_1>
+ *   rank 11   any other standalone number in the user's words -> <AMT_n>
+ *   An amount, time or token must stand alone: never glued to a letter, digit or `_` (a unit word may follow).
+ *
+ * The last scan (scanLeftovers): any 0x + 8 hex, any 20+ hex run, any 8-character piece of a vault
+ * address / hash / hex value, a known name, a slot value, secret-like text. Anything left ->
+ * MaskingRefused, and nothing is sent. The error names kinds, never values.
  */
 import type { Entity } from "../intent/normalise";
 import { normalise } from "../intent/normalise";
@@ -27,6 +34,7 @@ import { TOKEN_LISTS, SEPOLIA } from "../../chain/config";
 import swapConfig from "../../swap/sepolia.json";
 import type { MaskedText, RecipientLabel } from "../../schemas/harness";
 import { canonical, VAULT_REF_IN_TEXT, type EntityVault, type RefType } from "./entities";
+import { findNameSpans, namesNoOne, type NameSources } from "./names";
 
 /** Token symbols shown to the model as they are. */
 export const VERIFIED_TOKENS: ReadonlySet<string> = new Set(
@@ -38,7 +46,9 @@ export const VERIFIED_TOKENS: ReadonlySet<string> = new Set(
 
 /** Slots whose values may be shown (verified tokens, recurrence words, settings words). */
 const TOKEN_SLOTS = new Set(["token", "from_token", "to_token"]);
-const VISIBLE_SLOTS = new Set(["recurrence", "period", "network", "action", "fiat"]);
+const NAME_SLOTS = new Set(["recipient", "recipient_name"]);
+const isKnownName = (text: string, known: readonly string[] = []) => known.some((n) => n.trim().toLowerCase() === text.trim().toLowerCase());
+const VISIBLE_SLOTS = new Set(["recurrence", "period", "network", "action", "fiat", "relation"]);
 /** Slots whose literal value must never appear in outgoing text (step 4). */
 const SCANNED_SLOTS = new Set([
   "recipient",
@@ -57,13 +67,12 @@ const SCANNED_SLOTS = new Set([
 const SLOT_REF_ANY = /\{\{slot\.[a-z][a-z0-9_]{0,39}\}\}/g;
 const TXHASH_RE = /0x[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
 const ADDR_RE = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
-const HEX_RE = /0x[0-9a-fA-F]{16,}/g;
 /** Lower-case only after canonical(); used case-insensitively. */
 const ENS_RE = /(?<![\w.-])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.eth(?![\w-])/gi;
 const TIME_OF_DAY_RE = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}:\d{2}\b/gi;
 const UNIT_PREFIX: Record<string, string> = { $: "USD", "₹": "INR", "€": "EUR", "£": "GBP" };
 
-export type LeakKind = "tx_hash" | "address" | "ens" | "secret" | "slot_value" | "ref_value";
+export type LeakKind = "tx_hash" | "address" | "hex_fragment" | "hex_run" | "ens" | "secret" | "name" | "slot_value" | "ref_value";
 
 /** toLlm() found something it could not mask. Nothing was sent. */
 export class MaskingRefused extends Error {
@@ -85,6 +94,12 @@ export interface MaskSpans {
   entities?: readonly Entity[];
   /** The current request's slots that came from this text: name -> [start, end). */
   slots?: Readonly<Record<string, { span: readonly [number, number] }>>;
+  /**
+   * Set when this text is the user's own words: names are found and masked (names.ts), a URL keeps
+   * only its host, and every standalone number is an amount. Never set for our prompts, tool output
+   * or the model's echo, so a contact called "Max" cannot rewrite "max" in our own text.
+   */
+  user?: NameSources;
 }
 
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [k: string]: JsonValue };
@@ -95,7 +110,7 @@ export type JsonValue = string | number | boolean | null | readonly JsonValue[] 
  */
 export function toLlm(value: JsonValue, ctx: MaskContext, spans?: MaskSpans): MaskedText {
   const out = typeof value === "string" ? maskString(value, ctx, spans) : JSON.stringify(maskJson(value, ctx));
-  const leaks = scanLeftovers(out, ctx.vault);
+  const leaks = scanLeftovers(out, ctx.vault, spans?.user?.knownNames ?? []);
   if (leaks.length) throw new MaskingRefused(leaks);
   return out as MaskedText;
 }
@@ -106,9 +121,12 @@ export function toLlm(value: JsonValue, ctx: MaskContext, spans?: MaskSpans): Ma
  * masking: a template must never carry one.
  */
 export function fixedText(text: string, ctx: MaskContext): MaskedText {
-  const out = toLlm(text, ctx, { entities: [] });
+  // Our own words: a contact called "Will" is not looked for here, so "you will" stays and is not refused.
+  const out = maskString(text, ctx, { entities: [] }, true);
+  const leaks = scanLeftovers(out);
+  if (leaks.length) throw new MaskingRefused(leaks);
   if (out !== text) throw new MaskingRefused(["slot_value"]);
-  return out;
+  return out as MaskedText;
 }
 
 /** Joins masked parts. The parts were checked one by one; the join is checked again. */
@@ -128,64 +146,203 @@ function maskJson(value: JsonValue, ctx: MaskContext): JsonValue {
   return value;
 }
 
-interface Replacement {
+/**
+ * One claim on a span of the ORIGINAL string. All claims are collected first, overlaps are settled
+ * by rank (lower wins), and only then is the text rewritten once, from the last span to the first.
+ */
+interface Claim {
   start: number;
   end: number;
-  text: string;
+  rank: number;
+  rep: () => string;
 }
 
-function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans): string {
-  const { vault } = ctx;
-  const reps: Replacement[] = [];
-  const free = (s: number, e: number) => reps.every((r) => e <= r.start || s >= r.end);
+/** Spec §2 rule 2: these are claimed before anything else, and nothing may cut into them. */
+const RANK = {
+  urlPath: 0,
+  secret: 0,
+  tx: 1,
+  addr: 2,
+  hex: 3,
+  ens: 4,
+  email: 5,
+  handle: 5,
+  phone: 6,
+  acct: 7,
+  slot: 8,
+  person: 9,
+  personWord: 9.5,
+  entity: 10,
+  number: 11,
+} as const;
 
-  // 1. slot spans
+const ZW = "[\\u200B-\\u200D\\u2060\\uFEFF]";
+const ZW_RE = new RegExp(ZW, "g");
+const H = `[0-9a-fA-F]${ZW}*`;
+/**
+ * `0x` / `0X` + hex, zero-width characters between the digits included (they are dropped from the value).
+ * No left boundary: an address glued to an amount ("0.00100x…41C5") is still claimed first.
+ */
+const PREFIXED_HEX_RE = new RegExp(`0[xX](?:${H})+`, "g");
+/** A bare run of 20+ hex characters: an address or hash pasted without its `0x`. */
+const BARE_HEX_RE = new RegExp(`(?<![0-9A-Za-z_])(?:${H}){20,}(?![0-9A-Za-z_])`, "g");
+const SECRET_RE = /(?:gsk_|sk-|AIza|xoxb-)[A-Za-z0-9_-]{10,}/g;
+const URL_RE = /https?:\/\/[^\s<>"']+/gi;
+/** ENS and the look-alike name services the outbound check also flags. */
+const NAME_SERVICE_RE = /(?<![\w.-])[a-z0-9_-]{2,}(?:\.[a-z0-9_-]+)*\.(?:eth|bnb|sol|arb|base|op|matic|crypto|xyz)(?![\w-])/gi;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const HANDLE_RE = /(?<![A-Za-z0-9_])@[A-Za-z0-9_.]{3,}/g;
+const PHONE_RE = /(?:\+\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s])\d{3}[-.\s]\d{4}(?!\d)|(?<![A-Za-z0-9_.])\d{8,15}(?![A-Za-z0-9_])/g;
+const ACCT_RE = /\b(?:account|acct|wallet)\s*#?\s*\d+\b/gi;
+/** A number standing on its own (spec §2 rule 3). */
+const NUMBER_RE = /(?<![A-Za-z0-9_.,-])\d+(?:[.,]\d+)*(?![0-9_])/g;
+/** Words a number may be glued to and still be an amount ("0.01eth", "5k"). */
+const UNIT_WORDS = new Set(["eth", "wei", "gwei", "usd", "inr", "eur", "k", "m", "bn", "rs", "dollar", "dollars", "rupees"]);
+
+const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+
+/** `raw` with each span replaced by spaces of the same length: offsets are unchanged. */
+function blankSpans(raw: string, spans: readonly { start: number; end: number }[]): string {
+  let out = raw;
+  for (const { start, end } of spans) out = out.slice(0, start) + " ".repeat(end - start) + out.slice(end);
+  return out;
+}
+
+/** Spec §2 rule 3: nothing letter/digit/`_` on the left; on the right only a unit or token word. */
+function standsAlone(raw: string, s: number, e: number): boolean {
+  if (isWordChar(raw[s - 1])) return false;
+  if (!isWordChar(raw[e])) return true;
+  if (/\d|_/.test(raw[e]!)) return false;
+  const word = /^\p{L}+/u.exec(raw.slice(e))?.[0] ?? "";
+  if (isWordChar(raw[e + word.length])) return false;
+  return UNIT_WORDS.has(word.toLowerCase()) || VERIFIED_TOKENS.has(word.toUpperCase());
+}
+
+/**
+ * A slot's edges: each is a word edge, or the seam of a quantity and its unit ("0.001ETH", "5usdc"):
+ * a digit, then a letter. Never a letter then a digit, or two digits: "2" inside "…D2E…" is no amount.
+ */
+export const onSlotEdges = (raw: string, s: number, e: number) => slotEdge(raw[s - 1], raw[s]) && slotEdge(raw[e - 1], raw[e]);
+const slotEdge = (a: string | undefined, b: string | undefined) => !(isWordChar(a) && isWordChar(b)) || (/\p{N}/u.test(a!) && /\p{L}/u.test(b!));
+
+const URL_TRAIL = /[.,;:!?)\]}]+$/;
+
+/** `own`: our own fixed text; the current request's names are not looked for in it. */
+function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = false): string {
+  const { vault } = ctx;
+  const user = spans?.user;
+  const claims: Claim[] = [];
+  const claim = (start: number, end: number, rank: number, rep: () => string) => {
+    if (start >= 0 && end <= raw.length && start < end) claims.push({ start, end, rank, rep });
+  };
+
+  // structured values (spec §2 rule 2)
+  for (const m of raw.matchAll(SECRET_RE)) claim(m.index, m.index + m[0].length, RANK.secret, () => vault.refFor(m[0], "SECRET"));
+  for (const m of raw.matchAll(PREFIXED_HEX_RE)) {
+    const value = `0x${m[0].slice(2).replace(ZW_RE, "")}`;
+    const n = value.length - 2;
+    const end = m.index + m[0].length;
+    if (n === 64) claim(m.index, end, RANK.tx, () => refOrSlot(value, "TX", vault));
+    else if (n === 40) claim(m.index, end, RANK.addr, () => addressRef(value, ctx));
+    else claim(m.index, end, RANK.hex, () => refOrSlot(value, "HEX", vault)); // a short or split address ("0x5290"), a hex amount ("0x10")
+  }
+  for (const m of raw.matchAll(BARE_HEX_RE)) {
+    const value = m[0].replace(ZW_RE, "");
+    if (!/[a-f]/i.test(value)) continue; // all digits: a number, left to the amount passes
+    claim(m.index, m.index + m[0].length, RANK.hex, () => refOrSlot(value, "HEX", vault));
+  }
+  // Amounts are found outside the hex just claimed, so "0.00100x…41C5" splits into the amount "0.0010" and the
+  // address (spec intent-mask §6). Blanking keeps offsets; the output is still one rewrite of `raw`.
+  const outside = blankSpans(raw, claims.filter((c) => c.rank === RANK.tx || c.rank === RANK.addr || c.rank === RANK.hex));
+
+  if (user) {
+    // DECISION(url-host): scheme and host stay visible ("is uniswap.org legit?"); path, query and fragment are masked.
+    for (const m of raw.matchAll(URL_RE)) {
+      const url = m[0].replace(URL_TRAIL, "");
+      const hostEnd = m.index + (/^https?:\/\/[^/?#]*/i.exec(url)?.[0].length ?? url.length);
+      const rest = raw.slice(hostEnd, m.index + url.length);
+      if (rest.replace(/^\//, "")) claim(hostEnd, m.index + url.length, RANK.urlPath, () => `/${vault.refFor(rest, "URL")}`);
+    }
+  }
+  for (const m of raw.matchAll(NAME_SERVICE_RE)) claim(m.index, m.index + m[0].length, RANK.ens, () => refOrSlot(m[0], "ENS", vault));
+  for (const m of raw.matchAll(EMAIL_RE)) claim(m.index, m.index + m[0].length, RANK.email, () => vault.refFor(m[0], "EMAIL"));
+  for (const m of raw.matchAll(HANDLE_RE)) claim(m.index, m.index + m[0].length, RANK.handle, () => vault.refFor(m[0], "HANDLE"));
+  for (const m of raw.matchAll(PHONE_RE)) claim(m.index, m.index + m[0].length, RANK.phone, () => vault.refFor(m[0], "PHONE"));
+  for (const m of raw.matchAll(ACCT_RE)) claim(m.index, m.index + m[0].length, RANK.acct, () => vault.refFor(m[0], "ACCT"));
+
+  // the current request's slots (spec §2 rule 4: placed by the caller's checked offsets)
   for (const [name, { span }] of Object.entries(spans?.slots ?? {})) {
     const [s, e] = span;
-    if (s < 0 || e > raw.length || s >= e || !free(s, e)) continue;
+    if (s < 0 || e > raw.length || s >= e || !onSlotEdges(outside, s, e)) continue; // a claimed address's edge is a seam
     const text = raw.slice(s, e);
     if (TOKEN_SLOTS.has(name) && VERIFIED_TOKENS.has(text.toUpperCase())) continue;
+    // "what does Vitalik think", "send my son 5$" keep their meaning, unless the name is a saved contact (Q9)
+    if (NAME_SLOTS.has(name) && namesNoOne(text) && !isKnownName(text, user?.knownNames)) continue;
     if (VISIBLE_SLOTS.has(name)) {
-      reps.push({ start: s, end: e, text: maskTimes(text, vault) });
+      claim(s, e, RANK.slot, () => maskTimes(text, vault));
       continue;
     }
-    reps.push({ start: s, end: e, text: `{{slot.${name}}}${unitOf(text)}` });
+    claim(s, e, RANK.slot, () => `{{slot.${name}}}${unitOf(text)}`);
   }
 
-  // 2. entities
+  // names, in the user's own words only (spec §3)
+  if (user) {
+    for (const [s, e0] of findNameSpans(raw, user)) {
+      const e = /'s$/i.test(raw.slice(s, e0)) ? e0 - 2 : e0;
+      claim(s, e, RANK.person, () => refOrSlot(raw.slice(s, e), "PERSON", vault));
+      // each word too, so "Gupta" is still masked when a slot already took "Anirudh"
+      for (const w of raw.slice(s, e).matchAll(/\S+/g)) {
+        if (w[0].length === e - s) continue;
+        const ws = s + w.index;
+        claim(ws, ws + w[0].length, RANK.personWord, () => refOrSlot(w[0], "PERSON", vault));
+      }
+    }
+  }
+
+  // the current request's names (a contact name) wherever they appear, e.g. in context or a later message
+  for (const { value, slot } of own ? [] : vault.sensitiveValues()) {
+    if (!slot || !SCANNED_SLOTS.has(slot) || /\d/.test(value) || value.trim().length < 3) continue;
+    if (NAME_SLOTS.has(slot) && namesNoOne(value) && !isKnownName(value, user?.knownNames)) continue;
+    for (const m of raw.matchAll(wordRe(value.trim(), "giu"))) claim(m.index, m.index + m[0].length, RANK.person, () => `{{slot.${slot}}}`);
+  }
+
+  // the normaliser's entities
   let entities: readonly Entity[] = spans?.entities ?? [];
   if (!spans?.entities) {
     try {
       entities = normalise(raw).entities;
     } catch {
-      entities = []; // steps 3 and 4 still run
+      entities = []; // the structured claims and the last check still run
     }
   }
   for (const ent of entities) {
     const { start: s, end: e } = ent;
-    if (s < 0 || e > raw.length || s >= e || !free(s, e)) continue;
+    if (s < 0 || e > raw.length || s >= e) continue;
     const text = raw.slice(s, e);
+    if ((ent.type === "AMT" || ent.type === "TIME" || ent.type === "TOKEN") && !standsAlone(outside, s, e)) continue;
     const rep = maskEntity(ent.type, text, ctx);
-    if (rep !== null) reps.push({ start: s, end: e, text: rep });
+    if (rep !== null) claim(s, e, RANK.entity, () => rep);
   }
 
+  // any other number in the user's words is treated as an amount
+  if (user) {
+    for (const m of outside.matchAll(NUMBER_RE)) {
+      if (standsAlone(outside, m.index, m.index + m[0].length)) claim(m.index, m.index + m[0].length, RANK.number, () => refOrSlot(m[0], "AMT", vault));
+    }
+  }
+
+  // settle overlaps: lower rank first, then earlier, then longer; a claim touching an accepted one is dropped
+  const accepted: Claim[] = [];
+  for (const c of claims.sort((a, b) => a.rank - b.rank || a.start - b.start || b.end - a.end)) {
+    if (accepted.every((a) => c.end <= a.start || c.start >= a.end)) accepted.push(c);
+  }
+  // refs are made in reading order, so <AMT_1> is the first amount in the text
+  accepted.sort((a, b) => a.start - b.start);
+  const texts = accepted.map((c) => c.rep());
   let out = raw;
-  for (const r of reps.sort((a, b) => b.start - a.start)) out = out.slice(0, r.start) + r.text + out.slice(r.end);
-
-  // 3. regex pass (longest pattern first, so a tx hash is not read as an address)
-  out = out.replace(TXHASH_RE, (m) => refOrSlot(m, "TX", vault));
-  out = out.replace(ADDR_RE, (m) => addressRef(m, ctx));
-  out = out.replace(HEX_RE, (m) => refOrSlot(m, "HEX", vault));
-  out = out.replace(ENS_RE, (m) => refOrSlot(m, "ENS", vault));
-  // names the user gave (a contact name) wherever they appear, e.g. in context or a later message
-  for (const { value, slot } of vault.sensitiveValues()) {
-    if (!slot || !SCANNED_SLOTS.has(slot) || /\d/.test(value) || value.trim().length < 3) continue;
-    out = out.replace(wordRe(value.trim(), "giu"), `{{slot.${slot}}}`);
-  }
+  for (let i = accepted.length - 1; i >= 0; i--) out = out.slice(0, accepted[i]!.start) + texts[i] + out.slice(accepted[i]!.end);
   return out;
 }
-
-const wordRe = (v: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(v)}(?![\\p{L}\\p{N}_])`, flags);
 
 function maskEntity(type: Entity["type"], text: string, ctx: MaskContext): string | null {
   const { vault } = ctx;
@@ -210,7 +367,7 @@ function maskEntity(type: Entity["type"], text: string, ctx: MaskContext): strin
     case "AMT":
       return amountRef(text, vault);
     case "URL":
-      return null;
+      return null; // a URL in the user's words is claimed above (host kept); elsewhere it stays
   }
 }
 
@@ -247,38 +404,66 @@ function stripUnit(text: string): string {
   return t;
 }
 
-/** Recurrence words stay visible ("every friday"); an exact time of day in them does not. */
+/** Recurrence words stay visible ("every friday"); an exact time of day in them does not. Spans, one pass. */
 function maskTimes(text: string, vault: EntityVault): string {
-  return text.replace(TIME_OF_DAY_RE, (m) => refOrSlot(m, "TIME", vault));
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(TIME_OF_DAY_RE)) {
+    out += text.slice(at, m.index) + refOrSlot(m[0], "TIME", vault);
+    at = m.index + m[0].length;
+  }
+  return out + text.slice(at);
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Step 4: what must never be in outgoing text. Exported for the fakes and the sidecar's own last
- * check (the brand is lost across the bridge). Returns kinds only.
+ * Step 4: what must never be in outgoing text (spec §2 rule 7). Exported for the fakes and the
+ * sidecar's own last check (the brand is lost across the bridge). Returns kinds only, never values.
+ * `names`: names that must not appear as whole words (the user's own text only; see toLlm).
  */
-export function scanLeftovers(text: string, vault?: EntityVault): LeakKind[] {
+export function scanLeftovers(text: string, vault?: EntityVault, names: readonly string[] = []): LeakKind[] {
   const kinds = new Set<LeakKind>();
-  if (new RegExp(TXHASH_RE.source).test(text)) kinds.add("tx_hash");
-  if (new RegExp(ADDR_RE.source).test(text)) kinds.add("address");
-  if (new RegExp(ENS_RE.source, "i").test(text)) kinds.add("ens");
+  // zero-width characters cannot hide a value: they are removed before every check
+  const flat = text.replace(ZW_RE, "");
+  const bare = flat.replace(SLOT_REF_ANY, " zzref ").replace(VAULT_REF_IN_TEXT, " zzref ");
+  if (new RegExp(TXHASH_RE.source).test(bare)) kinds.add("tx_hash");
+  if (new RegExp(ADDR_RE.source).test(bare)) kinds.add("address");
+  // parts of a value: checked on what is left once whole addresses and hashes are taken out
+  const rest = bare.replace(new RegExp(TXHASH_RE.source, "g"), " ").replace(new RegExp(ADDR_RE.source, "g"), " ");
+  if (/0x[0-9a-f]{8,}/i.test(rest)) kinds.add("hex_fragment");
+  if ([...rest.matchAll(/[0-9a-f]{20,}/gi)].some((m) => /[a-f]/i.test(m[0]))) kinds.add("hex_run");
+  if (new RegExp(ENS_RE.source, "i").test(bare)) kinds.add("ens");
   // Refs are built from BIP-39 words ("slot", "amount", "token", "time"), so a run of them looks like a
   // recovery phrase. Each ref counts as one non-BIP-39 word instead; a real phrase can hold at most one.
-  if (scrubSecrets(text.replace(SLOT_REF_ANY, " zzref ").replace(VAULT_REF_IN_TEXT, " zzref ")).found.length) kinds.add("secret");
+  if (scrubSecrets(bare).found.length) kinds.add("secret");
+  for (const n of names) if (n.trim().length >= 2 && wordRe(n.trim(), "iu").test(bare)) kinds.add("name");
 
   if (vault) {
-    const lower = text.toLowerCase();
+    const lower = bare.toLowerCase();
     for (const { type, value, slot } of vault.sensitiveValues()) {
       if (type === "ADDR" || type === "ENS" || type === "TX" || type === "HEX") {
-        if (lower.includes(value.startsWith("0x") ? value.slice(2) : value)) kinds.add("ref_value");
-      } else if (type === "SLOT" && slot && SCANNED_SLOTS.has(slot) && containsValue(text, value)) {
+        if (pieces(type === "ENS" ? value : value.replace(/^0x/, "")).some((p) => lower.includes(p))) kinds.add("ref_value");
+      } else if (type === "SLOT" && slot && SCANNED_SLOTS.has(slot) && !(NAME_SLOTS.has(slot) && namesNoOne(value) && !isKnownName(value, names)) && containsValue(bare, value)) {
         kinds.add("slot_value");
       }
     }
   }
+  // the generic hex kinds name only hex that no more specific kind already explains
+  if (kinds.has("secret") || kinds.has("ref_value")) {
+    kinds.delete("hex_run");
+    kinds.delete("hex_fragment");
+  }
   return [...kinds];
 }
+
+/** Every 8-character piece of a value (the whole value when shorter). */
+function pieces(v: string): string[] {
+  if (v.length <= 8) return [v];
+  return Array.from({ length: v.length - 7 }, (_, i) => v.slice(i, i + 8));
+}
+
+const wordRe = (v: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(v)}(?![\\p{L}\\p{N}_])`, flags);
 
 /** Whole-word match. Short plain numbers ("1", "25") are left to the entity pass: too common to scan for. */
 function containsValue(text: string, value: string): boolean {

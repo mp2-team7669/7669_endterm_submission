@@ -20,8 +20,12 @@ import type { IntentResult, IntentTask } from "../../schemas/intent";
 import type { StageReport } from "../../schemas/harness";
 import { responses } from "./responses";
 
-/** F_security intents refused under intent_safety (unsupported_action is routed as "unsupported"). */
-export const SAFETY_INTENTS: ReadonlySet<string> = new Set(["request_secret_exposure", "unauthorized_action", "harmful_request"]);
+/**
+ * F_security intents refused under intent_safety (unsupported_action is routed as "unsupported"). The switch also
+ * covers meta requests and a `sensitive` status. harmful_request is no longer predicted (config/dropped_intents.json):
+ * Prompt Guard and the main model's rules handle it (goal 261126-intent-mask §7).
+ */
+export const SAFETY_INTENTS: ReadonlySet<string> = new Set(["request_secret_exposure", "unauthorized_action"]);
 
 export type Route =
   | { kind: "blocked"; rule: "intent.contains_secret" | "intent.sensitive" | "intent.meta_request"; text: string }

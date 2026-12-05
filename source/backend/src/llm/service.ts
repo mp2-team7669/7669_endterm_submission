@@ -6,15 +6,21 @@
  * when the sidecar starts: the sidecar also serves wallets, sends and tests that must not open Tor
  * connections. It is closed when the process exits.
  */
+import type { TcbStatus } from "@phala/dcap-qvl";
 import { LlmRequestWire, type LlmResponse, type LlmStatus } from "../schemas/harness";
 import { NearClient } from "./near";
 import { createTorFetcher, type TorFetcher } from "./tor";
+import type { WebSearchStatus } from "../web/search";
 
 export interface LlmServiceOptions {
   /** NEARAI_API_KEY, read on each call (from the environment or .env.local). Never logged or returned. */
   apiKey: () => string | undefined;
   /** Models to attest on warm-up (pipeline.models main and fallback). */
   models: () => string[];
+  /** attestation.acceptedTcb from paws.security.json. */
+  acceptedTcb?: () => readonly TcbStatus[] | undefined;
+  /** Web search's state, reported with the LLM's (the sidecar's web.search). */
+  webSearch?: () => WebSearchStatus;
   tor?: TorFetcher;
   near?: NearClient;
 }
@@ -25,7 +31,7 @@ export class LlmService {
 
   constructor(private readonly opts: LlmServiceOptions) {
     this.tor = opts.tor ?? createTorFetcher();
-    this.near = opts.near ?? new NearClient({ tor: this.tor, apiKey: opts.apiKey });
+    this.near = opts.near ?? new NearClient({ tor: this.tor, apiKey: opts.apiKey, acceptedTcb: opts.acceptedTcb });
   }
 
   /** One LLM call. Bad input is an error result, never a throw. */
@@ -48,12 +54,20 @@ export class LlmService {
     } catch {
       tor = "failed";
     }
+    // TODO(security): retry a TRANSIENT attestation result here when the NEAR report itself could not be fetched
+    // (Intel's collateral fetch already retries once on a fresh circuit, dcap.ts). Status then shows "ATTESTATION
+    // FAILED" although nothing failed to verify. Chat is unaffected (the LLM loop retries transient errors).
     if (tor === "ready") for (const m of this.opts.models()) await this.near.attestation(m);
     return this.status(tor);
   }
 
   status(tor: LlmStatus["tor"] = this.tor.state() === "ready" ? "ready" : this.tor.state() === "failed" ? "failed" : "starting"): LlmStatus {
-    return { tor, keyConfigured: Boolean(this.opts.apiKey()?.trim()), attested: this.near.attestationStatus() };
+    return {
+      tor,
+      keyConfigured: Boolean(this.opts.apiKey()?.trim()),
+      attested: this.near.attestationStatus(),
+      ...(this.opts.webSearch ? { webSearch: this.opts.webSearch() } : {}),
+    };
   }
 
   close(): void {

@@ -18,8 +18,12 @@ import { defineTool, type ToolDefinition } from "./registry";
 
 export const WEB_SEARCH_TOOL = "web.search";
 
-/** Intents whose turns may search the web (decided with ast, 2026-11-23). */
-export const WEB_SEARCH_INTENTS = ["get_crypto_news", "get_market_info", "educational_query"] as const satisfies readonly Leaf[];
+/**
+ * Intents whose turns may search the web (decided with ast, 2026-11-23). get_price: the price feed
+ * knows only ETH, WETH, USDT, USDC and DAI. check_security_risk: "is this token / site a scam?".
+ * Not financial_advice or app_help (the app is explained from our own docs, not the web).
+ */
+export const WEB_SEARCH_INTENTS = ["get_crypto_news", "get_market_info", "educational_query", "get_price", "check_security_risk"] as const satisfies readonly Leaf[];
 
 /** True when any of the turn's intents may search the web. */
 export function webSearchAllowed(intents: readonly string[]): boolean {

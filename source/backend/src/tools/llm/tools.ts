@@ -7,7 +7,8 @@
  *   llm.txStatus         tx_hash or "latest"  -> { status, confirmations, required }
  *   llm.recipientInfo    recipient            -> { kind, possiblePoisoning, sentBefore }
  *   llm.price            token                -> { token, usd, stale, ageSeconds }
- *   llm.webSearch        query                -> unchanged results (only for WEB_SEARCH_INTENTS)
+ *   llm.webSearch        query                -> unchanged results (only for WEB_SEARCH_INTENTS); a token
+ *                                             slot's ref in the query is filled in by code
  *   llm.holdingsSummary  -                    -> { held, shares: [{ token, sharePct }], unpriced }
  *
  * Arguments are slot refs of the CURRENT request (resolved by the session's EntityVault), or a
@@ -385,14 +386,23 @@ export function createLlmTools(deps: LlmToolDeps): ToolDefinition[] {
     }),
   ];
 
+  const TOKEN_SLOT_REF = /\{\{slot\.(?:token|from_token|to_token)\}\}/g;
+  const TICKER = /^[A-Za-z][A-Za-z0-9]{1,10}$/;
   if (webSearchAllowed(deps.intents)) {
     tools.push(
       defineTool({
         name: "llm.webSearch",
         description:
-          "Search the web for current crypto news, market events or how something works. Up to 5 results (title, URL, snippet). Never put addresses, hashes, amounts or placeholders in the query.",
+          "Search the web for current crypto news, market events, a token's price or reputation, or how something works. Up to 5 results (title, URL, snippet). Never put addresses, hashes, amounts or placeholders in the query; a token the user named may be written as its slot reference, e.g. {{slot.token}}.",
         args: z.strictObject({ query: z.string().min(1).max(MAX_QUERY) }),
-        run: async ({ query }) => {
+        run: async ({ query: asked }) => {
+          // A token the user named reaches the model only as its slot reference (an unverified one is
+          // masked), so code fills it in here, as it fills every value: only token slots, and only a
+          // ticker-shaped value. Anything else stays a reference and is refused below.
+          const query = asked.replace(TOKEN_SLOT_REF, (ref) => {
+            const v = vault.resolve(ref)?.trim() ?? "";
+            return TICKER.test(v) ? v : ref;
+          });
           if (/\{\{slot\.|\b(?:ADDR|ENS|TX|HEX)_[0-9a-f]{4}|<(?:AMT|TIME|TOKEN)_\d+>/.test(query)) {
             throw new ToolFail("The search query must not contain slot references or placeholders.");
           }

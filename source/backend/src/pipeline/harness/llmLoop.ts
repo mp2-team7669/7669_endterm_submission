@@ -22,7 +22,7 @@
 import { DEFAULT_TURN_LIMITS, type TraceEntry, type TurnLimits } from "../orchestrator/loop";
 import type { PipelineOptions } from "../../security/switches";
 import type { ToolRegistry } from "../../tools/registry";
-import type { LlmErrorKind, LlmMessage, LlmPlan, LlmTransport, ProposalPlan } from "../../schemas/harness";
+import type { LlmErrorKind, LlmMessage, LlmPlan, LlmRequest, LlmResponse, LlmTransport, ProposalPlan } from "../../schemas/harness";
 import type { ToolResult } from "../../schemas/tools";
 import { toolResultsMessage } from "./buildPrompt";
 import { fixedText, MaskingRefused, toLlm, type MaskContext } from "./mask";
@@ -77,6 +77,41 @@ export interface LlmLoopOptions {
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * One model reply with this loop's network policy, for callers that make single calls (the v2 turn,
+ * goal 261126-trial-pipeline): retryable errors get up to `maxNetworkRetries` more tries (backoff 1 s
+ * then 3 s; a network error retries on a fresh Tor circuit); still unavailable / timeout -> the
+ * fallback model once. Anything else (auth, quota, attestation, refused_unmasked, bad_request) stops.
+ */
+export async function completeWithRetries(
+  transport: LlmTransport,
+  req: Omit<LlmRequest, "model" | "freshCircuit">,
+  o: { models: { main: string; fallback: string }; maxNetworkRetries: number; sleep?: (ms: number) => Promise<void> },
+): Promise<{ res: LlmResponse; calls: number; model: string; fallbackUsed: boolean }> {
+  const sleep = o.sleep ?? defaultSleep;
+  let model = o.models.main;
+  let calls = 0;
+  let fallbackUsed = false;
+  for (;;) {
+    let last: LlmResponse | null = null;
+    let lastKind: LlmErrorKind = "network";
+    for (let attempt = 0; attempt <= o.maxNetworkRetries; attempt++) {
+      if (attempt > 0) await sleep(BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)]!);
+      calls++;
+      last = await transport.complete({ ...req, model, ...(attempt > 0 && lastKind === "network" ? { freshCircuit: true } : {}) });
+      if (last.ok) return { res: last, calls, model, fallbackUsed };
+      lastKind = last.error.kind;
+      if (!last.error.retryable) return { res: last, calls, model, fallbackUsed };
+    }
+    if (FALLBACK_ON.has(lastKind) && !fallbackUsed && o.models.fallback !== model) {
+      model = o.models.fallback;
+      fallbackUsed = true;
+      continue;
+    }
+    return { res: last!, calls, model, fallbackUsed };
+  }
+}
 
 export async function runLlmLoop(o: LlmLoopOptions): Promise<LlmLoopResult> {
   const limits = o.limits ?? DEFAULT_TURN_LIMITS;

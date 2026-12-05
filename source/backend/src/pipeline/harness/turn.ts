@@ -54,10 +54,11 @@ import { isMetaRequest } from "./metaRequests";
 import { checkOutput, renderForUser } from "./outputCheck";
 import { mergeIntoPending, pendingFromTask } from "./pending";
 import { planCheck } from "./planCheck";
-import { gatherChainState, runPrechecks, shortAddress, type ChainState, type PrecheckReport } from "./prechecks";
+import { gatherChainState, runPrechecks, shortAddress, type ChainState, type PrecheckReport, type ResolvedAmount, type ResolvedRecipient } from "./prechecks";
 import { resolveEns } from "./prechecks/gather";
 import { responses } from "./responses";
 import { routeResult } from "./route";
+import { defaultAccountContext, type PreferenceSource } from "./preferences";
 import type { SessionStore } from "./session";
 import { platformTransport } from "./transport";
 
@@ -69,6 +70,8 @@ export interface HarnessDeps {
   contacts: Contacts;
   /** PLACEHOLDER(context-extractor): NullContextProvider until the teammate's model lands. */
   context?: ContextProvider;
+  /** PLACEHOLDER(preferences-source): the user's saved settings, for the system message. */
+  preferences?: PreferenceSource;
   prompts: () => Promise<PromptLibrary>;
   /** Defaults to Platform.llmRemote (the sidecar's NEAR client over Tor). */
   transport?: LlmTransport;
@@ -78,7 +81,34 @@ export interface HarnessDeps {
   timezone?: string;
   /** For tests: the LLM loop's backoff sleep. */
   sleep?: (ms: number) => Promise<void>;
+  /** Step 6: the session-memory summary for the prompt (agent.ts). Unset: the prompt is as before. */
+  sessionSummary?: (sessionId: string) => Promise<string | null>;
+  /**
+   * Step 5: extra soft warnings from the user's own stricter-only safety settings (the app's
+   * appSafety.ts). Runs after the prechecks passed; its issues are added to the soft ones (reply and
+   * review card, never the LLM). Unset: nothing changes.
+   */
+  safetyWarnings?: (input: SafetyWarningInput) => Promise<Issue[]>;
+  /**
+   * The app's background preference job (prefs/background.ts): resolves once this message's own
+   * global writes (safety settings, contacts) are saved. Awaited before the saved default account and
+   * before the prechecks read them. Unset: nothing is awaited, exactly as before.
+   */
+  awaitGlobalWrites?: () => Promise<void>;
 }
+
+/** What the safety-warnings hook sees: values code already resolved, never the user's text. */
+export interface SafetyWarningInput {
+  intent: Leaf;
+  ctx?: HarnessContext;
+  recipient: ResolvedRecipient | null;
+  amount: ResolvedAmount | null;
+  /** Lower-case addresses of the user's accounts (from the prechecks). */
+  ownAddresses: readonly string[];
+}
+
+/** Shown when the safety-warnings hook itself fails: never silent. */
+export const SAFETY_UNCHECKED: Issue = { code: "safety.unchecked", message: "I couldn't check this against your warning settings." };
 
 /** Everything a turn learned, for the response and its audit. */
 interface TurnState {
@@ -98,7 +128,12 @@ interface TurnState {
   reminder: string | null;
   /** True while answering a side question: a clarify must not replace the pending request. */
   sideQuestion: boolean;
+  /** No account was selected, so the saved default account is this turn's account. */
+  defaultAccount: boolean;
 }
+
+/** Fast-path answers about the turn's account: they say when it is the saved default. */
+const ACCOUNT_ANSWERS: ReadonlySet<string> = new Set(["get_wallet_address", "check_balance", "view_token_holdings", "check_tx_status", "view_tx_history"]);
 
 const LLM_PARENTS: ReadonlySet<string> = new Set(["A_wallet", "B_transactions", "C_scheduled", "D_permissions", "E_information", "G_dialogue", "H_app"]);
 
@@ -122,6 +157,7 @@ export async function runHarnessTurn(deps: HarnessDeps, raw: unknown): Promise<H
     prefix: [],
     reminder: null,
     sideQuestion: false,
+    defaultAccount: false,
   };
   try {
     if (!parsed.success) return respond(st, now() - t0, "1_receive", "receive.invalid", { kind: "error", code: "internal", text: responses.internal });
@@ -205,7 +241,17 @@ async function turn(deps: HarnessDeps, msg: HarnessMessage, st: TurnState, now: 
   st.config = { switches: switchModes(st.cfg), pipeline: pipelineOptions(st.cfg) };
   const opts = st.config.pipeline;
   const text = msg.text;
-  const ctx = msg.ctx ?? null;
+  let ctx = msg.ctx ?? null;
+  // No account selected: the saved default account, if it still exists (a selection always wins).
+  if (!ctx && deps.preferences) {
+    await deps.awaitGlobalWrites?.().catch(() => {});
+    try {
+      ctx = await defaultAccountContext(await deps.preferences.get(), () => platform.wallet.listWallets());
+      st.defaultAccount = ctx !== null;
+    } catch {
+      st.skipped.push("Saved settings could not be loaded.");
+    }
+  }
   if (text.length > MAX_MESSAGE_CHARS) return done("1_receive", "receive.too_long", { kind: "error", code: "input_too_long", text: responses.inputTooLong(MAX_MESSAGE_CHARS) });
 
   // ---- step 2: Prompt Guard, on the message as typed (user decision 2026-11-24) ----------------
@@ -217,7 +263,7 @@ async function turn(deps: HarnessDeps, msg: HarnessMessage, st: TurnState, now: 
 
   // ---- step 3: intent + slots -----------------------------------------------------------------
   const result = await time("intent", () => deps.classify(text));
-  st.intent = { status: result.status, intents: result.tasks.map((t) => t.intent), input_flags: result.input_flags };
+  st.intent = { status: result.status, intents: result.tasks.map((t) => t.intent), input_flags: result.input_flags, ...(result.dropped ? { dropped: result.dropped } : {}) };
 
   // ---- step 3b: the pending request ------------------------------------------------------------
   deps.sessions.get(st.sessionId); // creates the session (vault, canary) on first use
@@ -373,7 +419,10 @@ async function okTask(
     const fast = await time("fast_path", () =>
       runFastPath({ platform, ...(listTracked ? { listTransactions: listTracked } : {}), now }, { intent: task.intent, slots, text: messages.map((m) => m.text).join("\n"), ctx, config: st.cfg }),
     );
-    if (fast.kind === "answer") return done("5b_fast_path", `fast_path.${fast.intent}`, { kind: "answer", text: fast.text, source: "fast_path" });
+    if (fast.kind === "answer") {
+      if (st.defaultAccount && ACCOUNT_ANSWERS.has(fast.intent) && ctx) st.prefix.push(responses.usingDefaultAccount(shortAddress(ctx.from)));
+      return done("5b_fast_path", `fast_path.${fast.intent}`, { kind: "answer", text: fast.text, source: "fast_path" });
+    }
     if (fast.kind === "error") return done("5b_fast_path", `fast_path.${fast.intent}.error`, { kind: "answer", text: fast.text, source: "fixed" });
   }
   if (!parent) return done("route", "route.unknown", { kind: "answer", text: responses.unknown, source: "fixed" });
@@ -383,6 +432,7 @@ async function okTask(
   let report: PrecheckReport | null = null;
   let chain: ChainState | null = null;
   if (writes) {
+    await deps.awaitGlobalWrites?.().catch(() => {});
     chain = await time("prechecks", () => gatherChainState({ platform, contacts: deps.contacts, now }, { intent: task.intent, slots, flags: task.flags, ctx }));
     if (platform.pause) chain.paused = await platform.pause.status().then((s) => s.paused, () => null);
     report = runPrechecks({ intent: task.intent, slots, flags: task.flags, ctx, chain, config: st.cfg });
@@ -400,6 +450,14 @@ async function okTask(
         else deps.sessions.clearPending(st.sessionId);
       }
       return done("5_prechecks", `precheck.${ask.code}`, { kind: "clarify", text: ask.message, missing: ask.slot ? [ask.slot] : [], options: [] });
+    }
+    if (deps.safetyWarnings) {
+      try {
+        st.warnings.push(...(await deps.safetyWarnings({ intent: task.intent, ...(ctx ? { ctx } : {}), recipient: report.resolved.recipient, amount: report.resolved.amount, ownAddresses: chain.ownAddresses })));
+      } catch {
+        st.warnings.push(SAFETY_UNCHECKED);
+        st.skipped.push("Your warning settings could not be checked.");
+      }
     }
   }
 
@@ -444,6 +502,16 @@ async function okTask(
   } catch {
     st.skipped.push("Context could not be loaded.");
   }
+  // Session memory: fixed phrases and refs only (memory/summary.ts), so it needs no context guard;
+  // buildPrompt puts it through toLlm() like everything else.
+  let sessionSummary: string | null = null;
+  if (deps.sessionSummary) {
+    try {
+      sessionSummary = (await deps.sessionSummary(st.sessionId)) || null;
+    } catch {
+      st.skipped.push("Session memory could not be loaded.");
+    }
+  }
 
   let library: PromptLibrary;
   let prompt;
@@ -458,6 +526,8 @@ async function okTask(
       ...(slotLabels ? { slotLabels } : {}),
       messages,
       ...(context ? { context } : {}),
+      ...(sessionSummary ? { session: sessionSummary } : {}),
+      ...(st.defaultAccount ? { defaultAccountInUse: true } : {}),
       tools: registry.specs(),
       canary: session.canary,
     });
@@ -586,6 +656,7 @@ async function afterDecision(
   }
 
   if (!ctx) return done("8_draft", "draft.no_account", { kind: "clarify", text: responses.chooseAccount, missing: [], options: [] });
+  if (st.defaultAccount) st.prefix.push(responses.usingDefaultAccount(shortAddress(ctx.from)));
   const outcome = await time("draft", () => prepareDraft(deps.platform.drafts, proposal, ctx));
   if (!outcome.ok) {
     return outcome.action === "block"

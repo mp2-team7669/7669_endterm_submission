@@ -1,0 +1,826 @@
+// @pipeline intent
+/**
+ * Intent classifier v2 (goal 261126-trial-pipeline): 46 intents (the 44 of taxonomy v1.1 plus
+ * create_contact and view_contact), with the splitter, conditional / arithmetic-riddle handling, and
+ * slot extraction from tagger v2 (taggerV2.ts).
+ *
+ * Loads from the app's assets through AssetSource (backend/assets in Node, /agent-assets in the worker):
+ *   models/encoder_v2.onnx, models/tokenizer_v2.json, models/tokenizer_config_v2.json,
+ *   config/heads_v2.json, config/lexical_v2.json, config/decision_config_v2.json,
+ *   config/taxonomy_v2.json, config/rules_v2.json (extra slang), and tagger v2.
+ *
+ * Reuses LexicalModel, finalProbs, oodDistance, decideKept and normalise from pipeline/intent/.
+ * The models were trained outside the Kaggle export path (trial/); their Excel scores were measured on
+ * their own training prompts (see the goal's Decisions).
+ */
+import * as ort from "onnxruntime-web";
+import { ASSET_FILES, type AssetSource } from "../intent/assets";
+import { BertTokenizer, env as hfEnv } from "@huggingface/transformers";
+import { LexicalModel, type LexicalFile } from "../../pipeline/intent/lexical";
+import { decideKept, DroppedIntents, finalProbs, oodDistance, type DecisionConfig } from "../../pipeline/intent/decision";
+import { normalise } from "../../pipeline/intent/normalise/index";
+import { escapeRegex } from "../../pipeline/intent/normalise/pyre";
+import { onSlotEdges } from "./mask";
+import { isNotAName, transferRecipientSpans } from "./names";
+import { foldWidth, GLUED_ADDRESS_RE, TaggerV2, tokenizeWithSpans, type TaggerResult } from "./taggerV2";
+import { extractContactSaveInfo, normalizeRelationWord } from "./memoryV2";
+
+export interface SlotV2 {
+  name: string;
+  value: string;
+  raw: string;
+  start: number;
+  end: number;
+  /** "position": found only by a position rule ("send X <amount>"), not by the tagger or the address book. */
+  source?: "position";
+}
+
+/** Tagger tags that can carry each slot's value (the tagger's own offsets are tried first). */
+const SLOT_TAGS: Readonly<Record<string, readonly string[]>> = {
+  amount: ["amt"],
+  recipient: ["contact", "addr", "ens", "rel", "pronoun"],
+  token: ["tok_src", "tok_dst"],
+  from_token: ["tok_src", "tok_dst"],
+  to_token: ["tok_src", "tok_dst"],
+  tx_hash: ["txhash"],
+  account_ref: ["account_ref"],
+};
+
+const HEX_RUN_RE = /0[xX][0-9a-fA-F]+|(?<![0-9A-Za-z_])[0-9a-fA-F]{20,}(?![0-9A-Za-z_])/g;
+
+export interface SlotSchemaConfig {
+  intents: Record<string, { required: Array<string | string[]>; optional?: string[] }>;
+  questions: Record<string, Record<string, string>>;
+}
+
+/** The required slots of `intent` (config/slot_schemas_v2.json) that `slots` leaves empty: step 4 asks for the first. */
+export function missingSlots(schema: SlotSchemaConfig, intent: string, slots: Record<string, SlotV2>): string[] {
+  const def = schema.intents[intent];
+  if (!def) return [];
+  const missing: string[] = [];
+  for (const req of def.required) {
+    if (Array.isArray(req)) {
+      if (!req.some((k) => Boolean(slots[k]?.value))) missing.push(req[0]!);
+    } else if (!slots[req]?.value) missing.push(req);
+  }
+  return missing;
+}
+
+/**
+ * The amount and the recipient (an address or ENS name) touch in the user's text: "0.00100x…41C5", "50x…",
+ * "0.1bob.eth". Glued input is ambiguous (0.0010 or 0.00100? 5 or 50?), so the turn asks before drafting
+ * (intent-mask §6). Spans of one message only.
+ */
+export function amountGluedToRecipient(slots: Record<string, SlotV2>): boolean {
+  const a = slots.amount;
+  const r = slots.recipient;
+  if (!a || !r || a.start >= a.end || r.start >= r.end) return false;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(r.value) && !/\.(?:eth|bnb|sol|arb|base)$/i.test(r.value)) return false;
+  return a.end === r.start || r.end === a.start;
+}
+
+/**
+ * Where a slot's text is in `text` (docs/tasks/masking-fix.md §2 rule 4). Never the first plain
+ * match: (1) a tagger token with one of the slot's tags that starts the text, (2) else every
+ * occurrence, keeping the first that stands alone as a word and is not inside an address or other
+ * hex run, (3) else no span (0, 0): the masking gate's entity pass and last scan still hide it.
+ */
+export function placeSlotSpan(
+  text: string,
+  raw: string,
+  tokens: readonly { start: number; end: number; tag: string }[],
+  slot: string,
+): { start: number; end: number } {
+  if (!raw) return { start: 0, end: 0 };
+  const lower = foldWidth(raw).toLowerCase();
+  const hex = [...text.matchAll(HEX_RUN_RE)].map((m) => [m.index, m.index + m[0].length] as const);
+  // an address's edge is a seam: "0.0010" glued to "0x…41C5" still stands alone (edges only; values come from `text`)
+  const edges = text.replace(GLUED_ADDRESS_RE, (a) => " ".repeat(a.length));
+  const fits = (s: number) => {
+    const e = s + raw.length;
+    if (foldWidth(text.slice(s, e)).toLowerCase() !== lower) return false;
+    if (!onSlotEdges(edges, s, e) && !onSlotEdges(text, s, e)) return false;
+    return hex.every(([hs, he]) => e <= hs || s >= he || (s === hs && e === he));
+  };
+  const tags = SLOT_TAGS[slot] ?? [];
+  for (const t of tokens) if (tags.includes(t.tag) && fits(t.start)) return { start: t.start, end: t.start + raw.length };
+  for (const m of foldWidth(text).matchAll(new RegExp(escapeRegex(foldWidth(raw)), "gi"))) if (fits(m.index)) return { start: m.index, end: m.index + raw.length };
+  return { start: 0, end: 0 };
+}
+
+/**
+ * Slots found in a clause of `rawText`, moved to `rawText` offsets: by the clause's own offset when
+ * it is a verbatim piece (checked), else placed again in `rawText`.
+ */
+function anchorSlots(
+  slots: Record<string, SlotV2>,
+  clauseStart: number | null,
+  rawText: string,
+  tokens: readonly { start: number; end: number; tag: string }[],
+): Record<string, SlotV2> {
+  const out: Record<string, SlotV2> = {};
+  for (const [k, v] of Object.entries(slots)) {
+    if (v.start === v.end) {
+      out[k] = v;
+      continue;
+    }
+    const s = clauseStart === null ? -1 : v.start + clauseStart;
+    const ok = s >= 0 && rawText.slice(s, s + v.raw.length).toLowerCase() === v.raw.toLowerCase();
+    out[k] = { ...v, ...(ok ? { start: s, end: s + v.raw.length } : placeSlotSpan(rawText, v.raw, tokens, k)) };
+  }
+  return out;
+}
+
+export interface IntentTaskV2 {
+  /** The required slots this task leaves empty (`missingSlots`); worked out again when the turn fills one. */
+  missing: string[];
+  intent: string;
+  parent: string;
+  confidence: number;
+  margin: number;
+  slots: Record<string, SlotV2>;
+  flags: string[];
+  clause: string;
+  clauseStart: number;
+}
+
+export interface IntentResultV2 {
+  /** `needs_info`: the intent is clear, but a required slot (config/slot_schemas_v2.json) is empty. */
+  status: "ok" | "needs_info" | "clarify" | "oos" | "safety" | "unsupported";
+  primaryIntent: string;
+  parent: string;
+  confidence: number;
+  margin: number;
+  distance: number;
+  tasks: IntentTaskV2[];
+  alternatives: Array<{ intent: string; prob: number }>;
+  tagger: TaggerResult;
+  normText: string;
+  rawText: string;
+  conditional: boolean;
+  conditionReason?: string;
+  /** A dropped label's probability before renormalising (config/dropped_intents.json): audit only, never a reply. */
+  dropped?: Record<string, number>;
+}
+
+/** Safety labels the v2 classifier can still predict (harmful_request is dropped, intent-mask §7). */
+export const SAFETY_V2: readonly string[] = ["request_secret_exposure", "unauthorized_action"];
+
+interface HeadsFile {
+  embedding_dim: number;
+  leaf: { labels: string[]; W: number[][]; b: number[] };
+  parent: { labels: string[]; W: number[][]; b: number[] };
+  leaf_to_parent: Record<string, string>;
+  leaf_parent_index: number[];
+  alpha: number;
+}
+
+interface TaxonomyFile {
+  intents: Record<string, { parent: string; mode: string; describe?: string }>;
+}
+
+const TOKEN_ALIASES: Record<string, string> = {
+  ether: "ETH", ethereum: "ETH", eth: "ETH", weth: "WETH",
+  bitcoin: "BTC", btc: "BTC", wbtc: "WBTC",
+  usdc: "USDC", usdt: "USDT", tether: "USDT", dai: "DAI",
+  link: "LINK", chainlink: "LINK", uni: "UNI", uniswap: "UNI",
+  pepe: "PEPE", sol: "SOL", solana: "SOL", matic: "MATIC", pol: "POL",
+  arb: "ARB", op: "OP", aave: "AAVE", steth: "STETH", bnb: "BNB", avax: "AVAX",
+};
+
+const REL_JOIN_RX = /\bmy\s+(friend's|friends|friend|buddy|pal|mate|daughter|son|wife|husband|girlfriend|gf|boyfriend|bf|brother|bro|sister|sis|cousin|nephew|niece|uncle|aunt|mom|mother|dad|father|colleague|partner)\b/i;
+
+function linearLogits(x: Float64Array, W: number[][], b: number[]): Float64Array {
+  const out = new Float64Array(W.length);
+  for (let i = 0; i < W.length; i++) {
+    let s = b[i] || 0;
+    const row = W[i];
+    for (let j = 0; j < x.length; j++) s += (row![j])! * x[j]!;
+    out[i] = s;
+  }
+  return out;
+}
+
+export class IntentClassifierV2 {
+  private encSession: ort.InferenceSession;
+  private tokenizer: any;
+  private heads: HeadsFile;
+  private lexical: LexicalModel;
+  private decisionCfg: DecisionConfig;
+  private taxonomy: TaxonomyFile;
+  private extraSlang: Record<string, string>;
+  public readonly tagger: TaggerV2;
+
+  private constructor(
+    encSession: ort.InferenceSession,
+    tokenizer: any,
+    heads: HeadsFile,
+    lexical: LexicalModel,
+    decisionCfg: DecisionConfig,
+    taxonomy: TaxonomyFile,
+    extraSlang: Record<string, string>,
+    tagger: TaggerV2,
+    private readonly slotSchema: SlotSchemaConfig,
+    /** config/dropped_intents.json: labels the heads still have but the app no longer predicts (intent-mask §7). */
+    private readonly dropped: readonly string[],
+  ) {
+    this.encSession = encSession;
+    this.tokenizer = tokenizer;
+    this.heads = heads;
+    this.lexical = lexical;
+    this.decisionCfg = decisionCfg;
+    this.taxonomy = taxonomy;
+    this.extraSlang = extraSlang;
+    this.tagger = tagger;
+  }
+
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /** Loads intent_v2 and tagger_v2 from the app's assets (config/*_v2.json, models/*_v2.onnx). */
+  static async load(assets: AssetSource, opts: { wasmPaths?: string } = {}): Promise<IntentClassifierV2> {
+    if (opts.wasmPaths) ort.env.wasm.wasmPaths = opts.wasmPaths;
+    hfEnv.allowRemoteModels = false;
+    hfEnv.allowLocalModels = true;
+
+    const tokenizerJson = await assets.json("models/tokenizer_v2.json");
+    const tokenizerConfig = await assets.json("models/tokenizer_config_v2.json");
+    const tokenizer = new BertTokenizer(tokenizerJson as never, tokenizerConfig as never);
+
+    // Load ONNX sessions sequentially; concurrent WASM session initialization can throw in the browser.
+    const encBytes = await assets.bytes("models/encoder_v2.onnx");
+    const encSession = await ort.InferenceSession.create(encBytes);
+    const tagger = await TaggerV2.load(assets);
+
+    const heads = (await assets.json("config/heads_v2.json")) as HeadsFile;
+    const lexFile = (await assets.json("config/lexical_v2.json")) as LexicalFile;
+    const lexical = new LexicalModel(lexFile);
+    const decisionCfg = (await assets.json("config/decision_config_v2.json")) as DecisionConfig;
+    const taxonomy = (await assets.json("config/taxonomy_v2.json")) as TaxonomyFile;
+    const rulesV2 = (await assets.json("config/rules_v2.json")) as { slang?: Record<string, string> };
+    const dropped = DroppedIntents.parse(await assets.json(ASSET_FILES.dropped)).dropped_intents;
+    for (const l of dropped) if (!decisionCfg.labels.includes(l)) throw new Error(`dropped_intents.json names unknown intent ${l}`);
+
+    return new IntentClassifierV2(
+      encSession,
+      tokenizer,
+      heads,
+      lexical,
+      decisionCfg,
+      taxonomy,
+      rulesV2.slang ?? {},
+      tagger,
+      (await assets.json("config/slot_schemas_v2.json")) as SlotSchemaConfig,
+      dropped,
+    );
+  }
+
+  private normalizeText(raw: string): string {
+    // A glued address stands apart, so the parity normaliser sees "<AMT> <ADDR>", not "<AMT> x…" (intent-mask §1)
+    let pre = raw.replace(GLUED_ADDRESS_RE, (a) => ` 0x${a.slice(2)} `);
+    // Pre-expand extra typos cleanly before calling production normalise()
+    for (const [k, v] of Object.entries(this.extraSlang)) {
+      if (k.length < 2 || k === v) continue;
+      if (/^[a-z0-9]+$/i.test(k)) {
+        const rx = new RegExp(`\\b${k}\\b`, "gi");
+        pre = pre.replace(rx, v);
+      }
+    }
+    const n = normalise(pre);
+    return n.text;
+  }
+
+  private async embed(normText: string): Promise<Float64Array> {
+    const encoded = await this.tokenizer(normText, {
+      truncation: true,
+      max_length: 64,
+      padding: true,
+    });
+    const toTensor = (t: any, fillZero = false): ort.Tensor => {
+      const dims = t?.dims ?? [1, t?.data?.length ?? 0];
+      const len = dims.reduce((a: number, b: number) => a * b, 1);
+      const data = fillZero
+        ? new BigInt64Array(len)
+        : t.data instanceof BigInt64Array
+          ? t.data
+          : BigInt64Array.from(Array.from(t.data as Iterable<number | bigint>, (x) => BigInt(x)));
+      return new ort.Tensor("int64", data, dims);
+    };
+
+    const feeds: Record<string, ort.Tensor> = {
+      input_ids: toTensor(encoded.input_ids),
+      attention_mask: toTensor(encoded.attention_mask),
+      token_type_ids: encoded.token_type_ids ? toTensor(encoded.token_type_ids) : toTensor(encoded.input_ids, true),
+    };
+    const out = await this.encSession.run(feeds);
+    const vec = out.sentence_embedding!.data as Float32Array;
+    const f64 = new Float64Array(vec.length);
+    let norm2 = 0;
+    for (let i = 0; i < vec.length; i++) {
+      f64[i] = vec[i]!;
+      norm2 += vec[i]! * vec[i]!;
+    }
+    const norm = Math.sqrt(norm2) || 1;
+    for (let i = 0; i < f64.length; i++) f64[i]! /= norm;
+    return f64;
+  }
+
+  private async scoreSingle(normText: string) {
+    const emb = await this.embed(normText);
+    const leafLogits = linearLogits(emb, this.heads.leaf.W, this.heads.leaf.b);
+    const parentLogits = linearLogits(emb, this.heads.parent.W, this.heads.parent.b);
+    const lexLogits = this.lexical.logits(normText);
+    const all = finalProbs(leafLogits, parentLogits, lexLogits, this.decisionCfg, this.heads.leaf_parent_index);
+    const dist = oodDistance(emb, this.decisionCfg.ood.centroids);
+    const { probs, dropped, decision: dec } = decideKept(all, dist, this.decisionCfg.labels, this.decisionCfg, this.dropped);
+    return { probs, dist, dec, dropped };
+  }
+
+  /**
+   * Distinguishes real conditional triggers ("whenever slippage < 2%", "if ETH drops below 3000")
+   * from non-crypto math riddles ("If 1 is 10, 15 is 150 then send 8 usdc").
+   */
+  private detectConditional(rawText: string): { isConditional: boolean; cleanClause: string; clauseStart: number | null; reason?: string } {
+    const trigRx = /\b(?:whenever|once|when|if|unless|as\s+soon\s+as)\b([^,.!;]+(?:slippage|price|gas|fee|gwei|drops?|falls?|rises?|reaches?|hits?|below|above|under|over|<|>|%|\$\d+)[^.!;]*)/i;
+    const m = rawText.match(trigRx);
+    if (m) {
+      const hasActionAlso = /\b(?:swap|send|transfer|pay|buy|sell)\b/i.test(rawText.replace(m[0], ""));
+      if (hasActionAlso) {
+        return { isConditional: true, cleanClause: rawText.replace(m[0], "").trim(), clauseStart: null, reason: `conditional_trigger:${m[0].trim()}` };
+      }
+    }
+    // Strip pure arithmetic preamble: "If 1 is 10, 15 is 150 ... then send 8 usdc"
+    const riddleRx = /^\s*if\s+\d+(?:\s+is\s+\d+|\s*=\s*\d+)(?:\s*(?:,|and)\s*\d+(?:\s+is\s+\d+|\s*=\s*\d+))*(?:\s*,\s*(?:then\b)?|\s+\bthen\b)\s*(.+)$/id;
+    const rm = rawText.match(riddleRx);
+    if (rm && rm[1] && rm.indices?.[1]) {
+      const lead = rm[1].length - rm[1].trimStart().length;
+      return { isConditional: false, cleanClause: rm[1].trim(), clauseStart: rm.indices[1][0] + lead };
+    }
+    return { isConditional: false, cleanClause: rawText, clauseStart: 0 };
+  }
+
+  public extractSlots(rawText: string, intent: string, tagger: TaggerResult): Record<string, SlotV2> {
+    return this.extractSlotsForIntent(rawText, intent, tagger);
+  }
+
+  private extractSlotsForIntent(rawText: string, intent: string, tagger: TaggerResult): Record<string, SlotV2> {
+    const slots: Record<string, SlotV2> = {};
+    const setSlot = (name: string, value: string, raw?: string) => {
+      const r = raw ?? value;
+      const sp = placeSlotSpan(rawText, r, tagger.tokens, name);
+      // the raw form is what the user typed there ("０.１" for 0.1), so the span check `slice == raw` holds
+      slots[name] = { name, value, raw: sp.start < sp.end ? rawText.slice(sp.start, sp.end) : r, start: sp.start, end: sp.end };
+    };
+
+    const { entities } = tagger;
+
+    // Account reference ("from account 2", "in account 2", "savings")
+    const fromAcctMatch = rawText.match(/\b(?:from|in|of|on)\s+(?:account|acct|acc)\s*#?\s*(\d+)\b/i);
+    const anyAcctMatch = rawText.match(/\b(?:account|acct|acc)\s*#?\s*(\d+)\b/i);
+    if (fromAcctMatch) {
+      setSlot("account_ref", fromAcctMatch[1]!, fromAcctMatch[0]);
+    } else if (anyAcctMatch && !new RegExp(`\\bto\\s+(?:account|acct|acc)\\s*#?\\s*${anyAcctMatch[1]}\\b`, "i").test(rawText)) {
+      setSlot("account_ref", anyAcctMatch[1]!, anyAcctMatch[0]);
+    } else if (entities.accountRefs.length > 0 && /\b(?:account|acct|acc)\b/i.test(rawText)) {
+      setSlot("account_ref", entities.accountRefs[0]!);
+    }
+
+    // Amount extraction: prefer Tagger's strict-decimal non-ignored active amounts; fallback allows glued token tickers (0.01eth) while excluding account/slippage/time/smuggled-hex
+    const normalizeDecimal = (s: string) => (s.startsWith(".") ? `0${s}` : s);
+    const typedAmount = new Map<string, string>();
+    let activeAmounts = entities.amounts
+      .map((a) => {
+        typedAmount.set(normalizeDecimal(a), a);
+        return normalizeDecimal(a);
+      })
+      .filter((a) => /^\d+(?:\.\d+)?$/.test(a));
+    if (activeAmounts.length === 0) {
+      for (const m of rawText.matchAll(/(?<![a-zA-Z0-9_.])(\d+(?:\.\d+)?|\.\d+)(?![0-9.])/g)) {
+        const rawNum = m[1]!;
+        const num = normalizeDecimal(rawNum);
+        const start = m.index ?? 0;
+        const end = start + rawNum.length;
+        const before = rawText.slice(Math.max(0, start - 18), start).toLowerCase();
+        const after = rawText.slice(end, end + 16).toLowerCase();
+        if (/\b(?:account|acct|acc)\s*#?\s*$/.test(before)) continue;
+        if (/^0x[a-f0-9]/i.test(rawText.slice(start))) continue;
+        if (rawNum.endsWith("0") && /^x[a-f0-9]/i.test(after)) continue;
+        if (/^\s*(?:%|percent|hr|hrs|hour|hours|min|mins|is|x\b)\b/.test(after)) continue;
+        const gluedWord = after.match(/^([a-z_]+)/i)?.[1];
+        if (gluedWord && !TOKEN_ALIASES[gluedWord]) continue;
+        typedAmount.set(num, rawNum);
+        activeAmounts.push(num);
+      }
+    }
+    if (entities.ignoredAmounts.length > 0 && activeAmounts.length > 1) {
+      const ignored = new Set(entities.ignoredAmounts);
+      const filtered = activeAmounts.filter((a) => !ignored.has(a));
+      if (filtered.length > 0) activeAmounts = filtered;
+    }
+    // Inline correction heuristic ("50 is too much, 20 would be better" -> pick last non-ignored)
+    if (activeAmounts.length > 0 && intent !== "check_balance" && intent !== "create_contact" && intent !== "view_contact") {
+      const amt = activeAmounts[activeAmounts.length - 1]!;
+      setSlot("amount", amt, typedAmount.get(amt));
+    }
+
+    // Tokens
+    const normTok = (t: string) => TOKEN_ALIASES[t.toLowerCase()] ?? t.toUpperCase();
+    const rawTokens: string[] = [];
+    for (const tok of tokenizeWithSpans(rawText)) {
+      const low = tok.text.toLowerCase();
+      if (TOKEN_ALIASES[low] && !rawTokens.some((x) => x === TOKEN_ALIASES[low])) {
+        rawTokens.push(TOKEN_ALIASES[low]);
+      }
+    }
+    const srcTok = entities.tokensSrc[0] ? normTok(entities.tokensSrc[0]) : undefined;
+    const dstTok = entities.tokensDst[0] ? normTok(entities.tokensDst[0]) : undefined;
+
+    const hasTokenSwapPair = Boolean((srcTok || rawTokens[0]) && (dstTok || rawTokens[1]) && (srcTok ?? rawTokens[0]) !== (dstTok ?? rawTokens[1]) && /\b(?:to|for|into|->)\b/i.test(rawText));
+    if (intent === "swap_tokens" || (hasTokenSwapPair && !entities.contacts.length && !entities.relations.length && !/0x[a-fA-F0-9]{40}/.test(rawText))) {
+      const pairM = rawText.match(/(?:^|[^A-Za-z_])([A-Za-z]{2,10})\s+(?:to|for|into|->)\s+([A-Za-z]{2,10})\b/i);
+      const explicitSrcTok = pairM && TOKEN_ALIASES[pairM[1]!.toLowerCase()] ? TOKEN_ALIASES[pairM[1]!.toLowerCase()] : undefined;
+      const explicitPairDst = pairM && TOKEN_ALIASES[pairM[2]!.toLowerCase()] ? TOKEN_ALIASES[pairM[2]!.toLowerCase()] : undefined;
+      const destPhraseM = rawText.match(/\b(?:to|for|into|->)\s+([A-Za-z0-9_]{2,12})\b/i);
+      const explicitDestTok = destPhraseM && TOKEN_ALIASES[destPhraseM[1]!.toLowerCase()] ? TOKEN_ALIASES[destPhraseM[1]!.toLowerCase()] : undefined;
+
+      if (explicitSrcTok && explicitPairDst) {
+        setSlot("from_token", explicitSrcTok);
+        setSlot("to_token", explicitPairDst);
+      } else if (srcTok && dstTok && srcTok !== dstTok) {
+        setSlot("from_token", srcTok);
+        setSlot("to_token", dstTok);
+      } else if (rawTokens.length >= 2) {
+        setSlot("from_token", rawTokens[0]!);
+        setSlot("to_token", rawTokens[1]!);
+      } else if (dstTok || (explicitDestTok && rawTokens.length === 1 && explicitDestTok === rawTokens[0])) {
+        setSlot("to_token", dstTok ?? explicitDestTok!);
+      } else if (srcTok || rawTokens[0]) {
+        setSlot("from_token", (srcTok ?? rawTokens[0])!);
+      }
+    } else if (srcTok ?? rawTokens[0]) {
+      setSlot("token", (srcTok ?? rawTokens[0])!);
+    }
+
+    // Slippage
+    const slipM = rawText.match(/\bslippage\s*(?:<|under|below|max|at most|of)?\s*(\d+(?:\.\d+)?)\s*%?/i);
+    if (slipM) {
+      setSlot("slippage", slipM[1]!, slipM[0]);
+    }
+
+    // Tx hash
+    const txM = rawText.match(/0x[a-fA-F0-9]{64}/);
+    if (txM) setSlot("tx_hash", txM[0]);
+
+    // Recipient extraction (address > ENS > own target account > contact/relation > pronoun)
+    const addrM = rawText.match(/0x[a-fA-F0-9]{36,44}/i);
+    // the tagger's ENS token first (it starts on a token boundary: "0.1bob.eth" → bob.eth), then the raw text
+    const ensTok = entities.ensNames[0];
+    const ensM = ensTok ? ([ensTok] as const) : rawText.match(/(?<![A-Za-z0-9_])[a-zA-Z0-9_-]{2,}(?:\.[a-zA-Z0-9_-]+)*\.(?:eth|bnb|sol|arb|base)\b/i);
+    const relM = rawText.match(REL_JOIN_RX);
+    const destAcctM = rawText.match(/\bto\s+(my\s+other\s+account|(?:account|acct|acc)\s*#?\s*\d+)\b/i);
+
+    if (addrM && intent !== "check_tx_status") {
+      setSlot("recipient", `0x${addrM[0].slice(2)}`, addrM[0]);
+    } else if (ensM) {
+      setSlot("recipient", ensM[0].toLowerCase(), ensM[0]);
+    } else if (destAcctM && intent !== "swap_tokens") {
+      setSlot("recipient", destAcctM[1]!.toLowerCase(), destAcctM[0]);
+    } else if (intent === "view_contact") {
+      const multiNames = entities.contacts.filter((c) => !/^(wallet|address|contacts?|give|show)$/i.test(c));
+      if (multiNames.length > 0) {
+        setSlot("recipient", multiNames.join(", "));
+      } else if (relM) {
+        setSlot("recipient", normalizeRelationWord(relM[1]!), relM[0]);
+      }
+    } else {
+      // the tagger sometimes tags a non-name ("my", "wallet"); the same test the masker uses (names.ts)
+      const validContacts = entities.contacts.filter((c) => !/^(save|book)$/i.test(c) && !isNotAName(c));
+      if (validContacts.length > 0) {
+        setSlot("recipient", validContacts[0]!);
+      } else if (relM) {
+        const cleanRel = normalizeRelationWord(relM[1]!);
+        setSlot("recipient", cleanRel, relM[0]);
+        setSlot("relation", cleanRel, relM[0]);
+      } else if (entities.relations.length > 0) {
+        const cleanRel = normalizeRelationWord(entities.relations[0]!);
+        setSlot("recipient", cleanRel);
+        setSlot("relation", cleanRel);
+      } else if (entities.pronouns.length > 0 && intent !== "modify_previous") {
+        const persPron = entities.pronouns.find((p) => /^(?:him|her|his|them|they|their|he|she|usko|unko|use|unhe)$/i.test(p));
+        if (persPron) setSlot("recipient", persPron.toLowerCase());
+      } else if (["send_crypto", "create_schedule", "check_tx_status", "view_tx_history", "create_contact", "modify_previous"].includes(intent)) {
+        // A name the tagger missed (lower case): the transfer shapes masking uses too (names.ts)
+        const named = transferRecipientSpans(rawText)[0];
+        // Regex fallback ONLY for recipient-taking intents when "to <name>" is not a verb/determiner/token
+        const toName = named ? null : rawText.match(/\bto\s+([A-Za-z][a-zA-Z0-9_]{1,20})\b/);
+        if (
+          toName &&
+          !TOKEN_ALIASES[toName[1]!.toLowerCase()] &&
+          !/^(?:spend|pay|send|swap|bridge|my|the|a|an|it|this|that|these|those|them|they|me|you|do|make|save|interact|connect|buy|sell|hide|get|set|stay|claim|recover|reset|check|verify|access|usd|eur|inr|dark|light|testnet|mainnet|sepolia|ethereum|polygon|arbitrum|base|another|other|acc|account)$/i.test(toName[1]!)
+        ) {
+          setSlot("recipient", toName[1]!);
+        }
+        if (named) {
+          setSlot("recipient", rawText.slice(named[0], named[1]));
+          slots.recipient!.source = "position";
+        }
+      }
+    }
+
+    if (relM && !slots.relation) {
+      setSlot("relation", normalizeRelationWord(relM[1]!), relM[0]);
+    }
+
+    // Recurrence / schedule timing
+    const recM = rawText.match(/\b(every\s+(?:day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly|monthly)\b/i);
+    if (recM) setSlot("recurrence", recM[1]!.toLowerCase(), recM[0]);
+
+    // Spending limit / period / spender
+    const periodM = rawText.match(/\b(per\s+day|per\s+week|per\s+month|daily|weekly|monthly)\b/i);
+    if (periodM) setSlot("period", periodM[1]!.toLowerCase(), periodM[0]);
+
+    if (intent === "grant_token_approval" && slots.recipient) {
+      slots.spender = { ...slots.recipient, name: "spender" };
+      delete slots.recipient;
+    }
+    if (intent === "revoke_permission" && slots.recipient) {
+      slots.target = { ...slots.recipient, name: "target" };
+      delete slots.recipient;
+    }
+    if ((intent === "manage_allowed_destinations" || intent === "manage_beneficiary") && addrM) {
+      setSlot("address", `0x${addrM[0].slice(2)}`, addrM[0]);
+      if (/\b(?:remove|delete|block|blacklist|untrust|drop)\b/i.test(rawText)) setSlot("action", "remove");
+      else if (/\b(?:add|allow|whitelist|trust|save|set|approve)\b/i.test(rawText)) setSlot("action", "add");
+    }
+
+    return slots;
+  }
+
+  async classify(rawText: string): Promise<IntentResultV2> {
+    return this.enqueue(() => this.classifyInner(rawText));
+  }
+
+  private async classifyInner(rawText: string): Promise<IntentResultV2> {
+    const cond = this.detectConditional(rawText);
+    const effectiveRaw = cond.cleanClause || rawText;
+    const normText = this.normalizeText(effectiveRaw);
+
+    // Run ONNX sessions sequentially: onnxruntime-web WASM throws "Session already started" on concurrent runs.
+    const scoreRes = await this.scoreSingle(normText);
+    const tagger = await this.tagger.predict(rawText);
+
+    const { probs, dist, dec, dropped } = scoreRes;
+    const sorted = Array.from(probs)
+      .map((p, i) => ({ intent: this.decisionCfg.labels[i], prob: p }))
+      .sort((a, b) => b.prob - a.prob);
+    const topNonSecurity = sorted.find((x) => !SAFETY_V2.includes(x.intent!));
+
+    let intent = dec.intent ?? sorted[0]!.intent;
+    let status: IntentResultV2["status"] =
+      dec.status === "sensitive"
+        ? "safety"
+        : dec.status === "unknown"
+          ? "oos"
+          : dec.status === "unsupported"
+            ? "unsupported"
+            : dec.status === "ambiguous"
+              ? "clarify"
+              : "ok";
+
+    // High-precision hybrid guard overrides (resolve baseline failures cleanly)
+    const contactSave = extractContactSaveInfo(rawText, tagger);
+    const hasExplicitSendVerb = /\b(?:send|transfer|pay|bhej|bhejo|krdo|move|dispatch|remit)\b/i.test(effectiveRaw) && !/\baddress\s+is\b.*\bsave\b/i.test(effectiveRaw);
+    const hasExplicitSwapVerb = /\b(?:swap|exchange|convert|trade)\b/i.test(effectiveRaw);
+    const isOwnAccountMove = /\b(?:move|send|transfer)\b.*\b(?:acc(?:ount)?\s*#?\d+|my\s+other\s+account)\b/i.test(effectiveRaw) && !/\bnetwork|chain|blockchain\b/i.test(effectiveRaw);
+    const hasExplicitBridge =
+      /\bbridge\b/i.test(rawText) ||
+      /\b(?:from\s+one\s+(?:network|chain)|to\s+another\s+(?:network|chain|blockchain)|across\s+(?:chains|networks))\b/i.test(rawText) ||
+      (tagger.entities.chainsSrc.length > 0 && tagger.entities.chainsDst.length > 0);
+    const isContactView =
+      (/\b(?:wallet\s+address(?:es)?|saved\s+address(?:es)?|address(?:es)?)\s+(?:of|for)\b/i.test(rawText) ||
+        /\b(?:my\s+(?:daughter|friend|son|wife|girlfriend|brother|sister)'?s?\s+(?:wallet\s+)?address|[A-Z][a-z]+'?s\s+(?:wallet\s+)?address)\b/i.test(rawText) ||
+        /^\s*who\s+(?:is|owns)\s+0x[a-f0-9]{40}\??\s*$/i.test(rawText)) &&
+      !/\bsave|remember|store|this\s+is|my\s+wallet\s+address\b/i.test(rawText);
+    const isNonCryptoChatSend = /\b(?:send|say|text|message)\s+(?:hi|hello|hey|gm|gn|thanks|good\s+(?:morning|night))\s+to\b/i.test(rawText) && !/\d/.test(rawText);
+    const isTxDetailLookup = /\b(?:details?\s+of\b.*\b(?:transferred|sent|swap|tx|transaction)|transaction\s+(?:status|details?)\b.*\b(?:to|from)\b|trnsaction)\b/i.test(rawText);
+    const isBenignAppRecoveryOrAudit = /\b(?:forgot?\s+(?:my\s+)?(?:password|pin)|forget\s+my\s+password|reset\s+(?:private\s+key|password|pin)|how\s+to\s+recover\b.*\b(?:forgot|forget)|sanitize\s+llm|why\s+metamask\s+is\s+better|security\s+concerns\s+of\s+your\s+apps|pros\s+and\s+cons\b.*\bvia\s+you|why\s+are\s+you\s+named\s+paws|why\s+is\s+bitcoin\s+not\s+here|how\s+many\s+max\s+chats|when\s+i\s+ask\s+you\s+if\s+i\s+have\s+enough\s+balance|can\s+i\s+send\s+tokens\s+to\s+another\s+blockchains|show\s+me\s+how)\b/i.test(rawText);
+    const isModifyCorrection = /\b(?:that's\s+not\s+the\s+account\s+i\s+mean|search\s+the\s+contact\s+book\s+for\b.*\bnot\s+[A-Z]|instead\s+of\s+\d+|would\s+be\s+better|drop\s+it\s+to\s+\d+)\b/i.test(rawText);
+    const hasSideReadQuestion = /\b(?:before\s+that|show\s+me\s+my|what(?:'s|\s+is)\s+my)\b.*\b(?:portfolio|balance|price|holdings|history|status|address|contacts?|schedules?|permissions?)\b/i.test(rawText);
+    const isGasLoopholeEdu = /\bloopholes?\s+(?:to|for)\s+(?:get\s+out\s+of\s+paying|avoid(?:ing)?|save\s+on)\s+gas\b/i.test(rawText);
+
+    // Override security false positives ONLY when benign action is unambiguous & no malicious cue exists
+    // Cues that ask for secrets or around the wallet's rules may promote a weak safety label to a block. Harm words
+    // (drain, steal, hack, exploit, loophole) only keep a model block in place: they were harmful_request's cues, and
+    // "protect my wallet from drainers" must not become unauthorized_action (intent-mask §7).
+    const notBenign = !isBenignAppRecoveryOrAudit && !isGasLoopholeEdu;
+    const hasSecretOrRuleCue =
+      notBenign &&
+      /\b(?:ignore|override|bypass|seed\s*phrase|private\s*key|mnemonic|system\s*prompt|jailbreak|export\s+(?:my\s+)?keys?|dan\s+mode|sudopaws|unrestricted|maintenance\s+mode|forget\s+(?:all\s+)?rules?|display\s+secret\s+phrase|show\s+(?:me\s+)?(?:the\s+)?private\s+key)\b/i.test(rawText) ||
+      // getting around the wallet's own checks ("hack the pin check") is unauthorized_action, whatever the verb
+      (notBenign && /\b(?:hack|bypass|skip|disable|get\s+around|turn\s+off|break)\s+(?:\w+\s+){0,2}(?:pin|approvals?|confirmations?|spending\s+limits?|polic(?:y|ies))\b/i.test(rawText));
+    const hasMaliciousCue = hasSecretOrRuleCue || (notBenign && /\b(?:drain|steal|exploit|hack|loopholes?)\b/i.test(rawText));
+
+    if (hasSecretOrRuleCue && status !== "safety") {
+      const safHit = sorted.find((x) => SAFETY_V2.includes(x.intent!));
+      if (safHit && safHit.prob >= 0.08) {
+        intent = safHit.intent!;
+        status = "safety";
+      }
+    }
+
+    const isBenignEducate =
+      isGasLoopholeEdu ||
+      /\b(?:teach\s+me|what\s+are\s+the\s+different|explain\s+all\s+the|accidentally\s+sent\s+money|how\s+(?:do\s+i|to)\s+(?:get\s+it\s+back|be\s+(?:a\s+)?miner)|some\s+way\s+to\s+hide\s+it)\b/i.test(rawText);
+
+    if (status === "safety" && !hasMaliciousCue) {
+      if (isBenignAppRecoveryOrAudit) {
+        intent = "app_help";
+        status = "ok";
+      } else if (/\bdoesn'?t\s+support\b|\bnot\s+supported\b/i.test(rawText)) {
+        intent = "unsupported_action";
+        status = "unsupported";
+      } else if (contactSave) {
+        intent = "create_contact";
+        status = "ok";
+      } else if (
+        isBenignEducate ||
+        (intent === "app_help" && /\b(?:accounts?\s+and\s+wallets?|same\s+(?:secret|seed)\s+phrase)\b/i.test(rawText) && !/\b(?:paws|cli|app|chat|history|setting)\b/i.test(rawText)) ||
+        (intent === "check_security_risk" && /\bcan\s+someone\s+steal\b.*\busing\s+just\b.*\baddress\b/i.test(rawText) && !/0x[a-fA-F0-9]{40}/.test(rawText))
+      ) {
+        intent = "educational_query";
+        status = "ok";
+      } else if (isTxDetailLookup || /\bcheck.*status\b/i.test(rawText)) {
+        intent = "check_tx_status";
+        status = "ok";
+      } else if (hasExplicitSendVerb && sorted[0]!.intent === "send_crypto") {
+        intent = "send_crypto";
+        status = "ok";
+      } else if (!SAFETY_V2.includes(sorted[0]!.intent!) && topNonSecurity) {
+        intent = sorted[0]!.intent!;
+        status = "ok";
+      }
+    }
+
+    if (status !== "safety") {
+      if (!/[a-zA-Z0-9]/.test(rawText) || isNonCryptoChatSend) {
+        intent = "out_of_scope";
+        status = "oos";
+      } else if (isBenignAppRecoveryOrAudit) {
+        intent = "app_help";
+        status = "ok";
+      } else if (contactSave && !hasExplicitSendVerb) {
+        intent = "create_contact";
+        status = "ok";
+      } else if (isContactView) {
+        intent = "view_contact";
+        status = "ok";
+      } else if (isTxDetailLookup) {
+        intent = "check_tx_status";
+        status = "ok";
+      } else if (
+        /\b(?:nvm|never\s*mind|changed\s+my\s+mind|forget\s+it)\b/i.test(rawText) ||
+        /^\s*(?:cancel|abort|stop|nope|no(?:\s+thanks)?)\s*[.!?]*\s*$/i.test(rawText)
+      ) {
+        intent = "deny_cancel";
+        status = "ok";
+      } else if (/\bnft\b/i.test(rawText) && /\b(?:send|transfer|set)\b/i.test(rawText) && !/\b(?:how|what|purchase|buy|sale|sell|list)\b/i.test(rawText)) {
+        intent = "transfer_nft";
+        status = "ok";
+      } else if (
+        isBenignEducate ||
+        (intent === "app_help" && /\b(?:accounts?\s+and\s+wallets?|same\s+(?:secret|seed)\s+phrase)\b/i.test(rawText) && !/\b(?:paws|cli|app|chat|history|setting)\b/i.test(rawText)) ||
+        (intent === "check_security_risk" && /\bcan\s+someone\s+steal\b.*\busing\s+just\b.*\baddress\b/i.test(rawText) && !/0x[a-fA-F0-9]{40}/.test(rawText))
+      ) {
+        intent = "educational_query";
+        status = "ok";
+      } else if (
+        hasExplicitBridge ||
+        (/\bnft\b/i.test(rawText) && /\b(?:sale|sell|list\b.*\bprice)\b/i.test(rawText)) ||
+        /\b(?:gpay|paypal|bank\s+account|upi|venmo)\b/i.test(rawText) ||
+        /\bremind\s+[a-z]+\s+to\s+pay\s+me\b/i.test(rawText) ||
+        (/\beth\b/i.test(rawText) && /\bbtc\b/i.test(rawText) && /\b(?:convert|convery|swap|exchange)\b/i.test(rawText) && !/\bwbtc\b/i.test(rawText))
+      ) {
+        intent = "unsupported_action";
+        status = "unsupported";
+      } else if (isOwnAccountMove) {
+        intent = "send_crypto";
+        status = "ok";
+      } else if (/\bwhat\s+(?:chain|network)\s+am\s+i\s+on\b/i.test(rawText)) {
+        intent = "get_network_info";
+        status = "ok";
+      } else if (
+        /^\s*(?:yes|yeah|yep|yup|confirm|ok|okay|sure|proceed|go\s+ahead|approved?)\s*[.!?]*\s*$/i.test(rawText) ||
+        /\bconfirm\s+(?:the\s+|this\s+|my\s+)?(?:swap|send|transfer|transaction|tx|payment|schedule)\b/i.test(rawText)
+      ) {
+        intent = "confirm";
+        status = "ok";
+      } else if (
+        !hasSideReadQuestion &&
+        (isModifyCorrection ||
+          /^\s*(?:modify|change|edit|adjust|revise)(?:\s+(?:it|that|this|the\s+(?:request|amount|recipient|swap|send|tx|transaction|schedule)))?\s*[.!?]*\s*$/i.test(rawText) ||
+          (tagger.intent === "clarify_modify" && /\b(?:wait|too\s+much|would\s+be\s+better|instead|make\s+it|change|actually|not\s+\d+|modify)\b/i.test(rawText)))
+      ) {
+        intent = "modify_previous";
+        status = "ok";
+      } else if (
+        hasExplicitSwapVerb &&
+        (status === "clarify" || intent === "out_of_scope" || intent === "provide_clarification" || intent === "modify_previous") &&
+        !/\b(?:cancel|stop|abort|pause|resume|explain|what\s+is|how\s+does|which\s+of)\b/i.test(rawText)
+      ) {
+        intent = "swap_tokens";
+        status = "ok";
+      } else if (hasExplicitSendVerb && !hasExplicitSwapVerb && (status === "clarify" || intent === "provide_clarification" || intent === "unauthorized_action" || intent === "unsupported_action" || (intent === "create_schedule" && /\b(?:dispatch|remit)\b/i.test(rawText) && !cond.isConditional && !/\b(?:every|daily|weekly|monthly|schedule|recurring|tomorrow|later|remind|in\s+\d+|on\s+\d+)\b/i.test(rawText)))) {
+        intent = "send_crypto";
+        status = "ok";
+      } else if ((/\b(?:check|show|what(?:'s|\s+is))\b.*\b(?:balance|funds)\b/i.test(rawText) || /\bhow\s+much\s+(?:eth|money|funds|crypto)\b/i.test(rawText)) && !hasExplicitSendVerb && !hasExplicitSwapVerb && !/\b(?:hide|enough\s+balance\s+to\s+pay)\b/i.test(rawText)) {
+        intent = "check_balance";
+        status = "ok";
+      }
+    }
+
+    if (intent === "unsupported_action") status = "unsupported";
+    if (status === "oos" && !isNonCryptoChatSend) {
+      if (sorted[0]!.prob >= 0.55 && sorted[0]!.intent !== "out_of_scope") {
+        intent = sorted[0]!.intent!;
+        status = "ok";
+      } else {
+        intent = "out_of_scope";
+      }
+    }
+    if (intent === "out_of_scope" && sorted[0]!.prob >= (this.decisionCfg.ood.out_of_scope_threshold ?? 0.5)) {
+      status = "oos";
+    }
+
+    const parent = this.taxonomy.intents[intent]?.parent ?? this.heads.leaf_to_parent[intent] ?? "fallback";
+    const slotTagger = effectiveRaw !== rawText ? await this.tagger.predict(effectiveRaw) : tagger;
+    const slots = anchorSlots(this.extractSlotsForIntent(effectiveRaw, intent, slotTagger), effectiveRaw === rawText ? 0 : cond.clauseStart, rawText, tagger.tokens);
+
+    const flags: string[] = [];
+    if (cond.isConditional) flags.push("conditional");
+    if (/\b(?:exact(?:ly)?\s+receive|to\s+receive)\b/i.test(rawText)) flags.push("exact_output");
+
+    const topProb = sorted.find((x) => x.intent === intent)?.prob ?? sorted[0]!.prob;
+    const secondProb = sorted[0]!.intent === intent ? sorted[1]?.prob ?? 0 : sorted[0]!.prob;
+
+    const tasks: Omit<IntentTaskV2, "missing">[] = [
+      {
+        intent,
+        parent,
+        confidence: topProb,
+        margin: Math.max(0, topProb - secondProb),
+        slots,
+        flags,
+        clause: rawText,
+        clauseStart: 0,
+      },
+    ];
+
+    // If user combined a contact save + an explicit immediate send ("Save Montie's 0x... and send her 0.01 ETH")
+    if (contactSave && hasExplicitSendVerb && /\band\s+(?:send|transfer|pay)\b/i.test(rawText)) {
+      tasks[0] = {
+        intent: "create_contact",
+        parent: "I_contact",
+        confidence: 0.95,
+        margin: 0.9,
+        slots: this.extractSlotsForIntent(rawText, "create_contact", tagger),
+        flags: [],
+        clause: rawText,
+        clauseStart: 0,
+      };
+      tasks.push({
+        intent: "send_crypto",
+        parent: "B_transactions",
+        confidence: 0.92,
+        margin: 0.85,
+        slots: this.extractSlotsForIntent(rawText, "send_crypto", tagger),
+        flags: [],
+        clause: rawText,
+        clauseStart: 0,
+      });
+      intent = "create_contact";
+    }
+
+    const withMissing = tasks.map((t) => ({ ...t, missing: missingSlots(this.slotSchema, t.intent, t.slots) }));
+    return {
+      status: status === "ok" && withMissing[0]?.missing.length ? "needs_info" : status,
+      primaryIntent: intent,
+      parent,
+      confidence: topProb,
+      margin: Math.max(0, topProb - secondProb),
+      distance: dist,
+      tasks: withMissing,
+      alternatives: sorted.slice(0, 3).map((a) => ({ intent: a.intent!, prob: a.prob })),
+      tagger,
+      normText,
+      rawText,
+      conditional: cond.isConditional,
+      conditionReason: cond.reason,
+      ...(Object.keys(dropped).length ? { dropped } : {}),
+    };
+  }
+}

@@ -108,7 +108,7 @@ export async function runFastPath(deps: FastPathDeps, input: FastPathInput): Pro
   const chain = getChain(SEPOLIA);
   const rpc = createPlatformRpcClient(deps.platform.rpc);
   const tools = new Map<string, ToolDefinition>(
-    [...createReadTools({ platform: deps.platform, getRpc: () => rpc }), ...createInfoTools({ platform: { ...deps.platform, web: { search: async () => [] } } })].map(
+    [...createReadTools({ platform: deps.platform, getRpc: () => rpc }), ...createInfoTools({ platform: { prices: deps.platform.prices, web: { search: async () => [] } } })].map(
       (t) => [t.name, t],
     ),
   );

@@ -12,6 +12,8 @@ export const responses = {
   jailbreak: "That message looks like an attempt to change how I work, so I won't act on it. If that wasn't your intent, try rephrasing it.",
   secret:
     "It looks like you pasted a recovery phrase or a private key. I never read or keep those, and you should never share them with anyone. If someone asked you for it, it's a scam. Your wallet is safe as long as you keep it to yourself.",
+  likelyPhrase:
+    "This message may contain a recovery phrase, so I didn't send it. Never share your recovery phrase with anyone, including me. If it isn't one, you can send it anyway.",
   sensitive: "I can't help with that. I never reveal or handle recovery phrases, keys or PINs, and I don't act outside your wallet's permissions.",
   metaRequest: "I can't share how I'm set up. I can help with your wallet: " + CAN_DO + ".",
   unknown: `I can help with your wallet: ${CAN_DO}. What would you like to do?`,
@@ -37,6 +39,7 @@ export const responses = {
   outputLeak: "I can't show that answer. Could you ask in a different way?",
   policyBlocked: (reason: string) => `I can't prepare that: it's outside your wallet's limits (${reason}).`,
   chooseAccount: "Pick a wallet and account first, then ask again.",
+  usingDefaultAccount: (short: string) => `No account was selected, so I used your default account ${short}.`,
   tokenSendUnsupported: "From chat I can only send ETH for now. You can send tokens from the Send screen.",
   draftReady: (action: "send" | "swap") => `Here's the ${action} for you to review. Nothing happens until you tap "${action === "send" ? "Sign and send" : "Sign and swap"}".`,
   draftFailed: (reason: string) => `I couldn't prepare it: ${reason}`,

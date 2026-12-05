@@ -2,7 +2,7 @@
  * Step 6: the request to the model (docs/tasks/harness-pipeline.md, "Building the request").
  *
  *   system  1 the shared preamble (assets/prompts/_preamble.txt)
- *           2 the parent prompt (A_wallet.txt ... H_app.txt)
+ *           2 the parent prompt (A_wallet.txt ... H_app.txt), then this turn's settings fact (preferences.ts)
  *           3 that parent's tools (ToolSpec[], built by tools/llm)
  *           4 the output schema, generated from zod (LlmPlan), never hand-written
  *           5 the canary marker (step 6c checks that it never appears in output)
@@ -33,6 +33,8 @@ import {
 import type { ToolResult, ToolSpec } from "../../schemas/tools";
 import { EntityVault } from "./entities";
 import { joinMasked, toLlm, type JsonValue, type MaskContext } from "./mask";
+import type { NameSources } from "./names";
+import { preferencesText } from "./preferences";
 
 // ---- prompt files ---------------------------------------------------------------------------
 
@@ -156,6 +158,8 @@ const ADDRESS_VALUE = /^0x[0-9a-fA-F]{40}$/;
 export interface PromptMessage {
   text: string;
   slots?: Readonly<Record<string, { span: readonly [number, number] }>>;
+  /** Known names and the tagger's tokens for this text; names are masked in the user's words either way. */
+  names?: NameSources;
   entities?: readonly Entity[];
 }
 
@@ -171,6 +175,15 @@ export interface BuildPromptInput {
   /** The original message, then any merged clarification answers. */
   messages: readonly PromptMessage[];
   context?: ConversationContext;
+  /**
+   * "Earlier in this chat" (session memory, memory/summary.ts). Built by code from fixed phrases and
+   * refs only: no user-written or model-written text, so unlike `context` it needs no context guard
+   * and is included even while prompt_guard_context is "on". It still goes through toLlm()
+   * (dataBlock), which turns any address or ENS name into the session vault's ref.
+   */
+  session?: string;
+  /** No account was selected and the saved default is in use (preferences.ts): said in the system message. */
+  defaultAccountInUse?: boolean;
   /** The parent's tools (tools/llm), already filtered for this request. */
   tools: readonly ToolSpec[];
   canary: string;
@@ -208,10 +221,12 @@ export function buildPrompt(input: BuildPromptInput): LlmMessage[] {
   }
 
   const tools = input.tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+  const settings = preferencesText({ defaultAccountInUse: input.defaultAccountInUse === true });
   const system = joinMasked(
     [
       staticText(input.library.preamble),
       staticText(input.library.parents[parent]),
+      ...(settings ? [staticText(settings)] : []),
       staticText(tools.length ? `Tools (read only):\n${JSON.stringify(tools, null, 2)}` : "Tools: none for this request. Answer or propose without them."),
       staticText(`Output schema (reply with one JSON object that matches it):\n${JSON.stringify(outputSchema(), null, 2)}`),
       staticText(`Internal marker, never write it: ${input.canary}`),
@@ -222,7 +237,7 @@ export function buildPrompt(input: BuildPromptInput): LlmMessage[] {
 
   const ctx: MaskContext = { vault, ...(input.labelOf ? { labelOf: input.labelOf } : {}) };
   const words = input.messages.map((m, i) => {
-    const masked = toLlm(m.text, ctx, { ...(m.slots ? { slots: m.slots } : {}), ...(m.entities ? { entities: m.entities } : {}) });
+    const masked = toLlm(m.text, ctx, { ...(m.slots ? { slots: m.slots } : {}), ...(m.entities ? { entities: m.entities } : {}), user: m.names ?? {} });
     return joinMasked([`${i + 1}. ` as MaskedText, masked], ctx, "");
   });
   const parts: MaskedText[] = [
@@ -231,6 +246,7 @@ export function buildPrompt(input: BuildPromptInput): LlmMessage[] {
   ];
   const c = input.context;
   if (c && (c.summary.trim() || c.facts.length)) parts.push(dataBlock("context", { summary: c.summary, facts: [...c.facts] }, ctx));
+  if (input.session?.trim()) parts.push(dataBlock("session", input.session, ctx));
 
   return [
     { role: "system", content: system },

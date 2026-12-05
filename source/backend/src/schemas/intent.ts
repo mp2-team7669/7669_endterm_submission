@@ -4,7 +4,11 @@
  */
 import { z } from "zod";
 
-/** Taxonomy v1.1: 44 leaf intents in 9 parents. Must match assets/config/taxonomy.json and heads.json (tested). */
+/**
+ * Taxonomy v1.1: 44 leaf intents in 9 parents (the previous classifier, heads.json), plus the 2 contact
+ * intents of the v2 classifier (heads_v2.json, goal 261126-trial-pipeline) in parent I_contact.
+ * Must match assets/config/taxonomy.json (tested).
+ */
 export const LEAF_INTENTS = [
   "check_balance", "view_token_holdings", "view_nfts", "view_portfolio", "view_tx_history", "check_tx_status", "get_wallet_address",
   "send_crypto", "swap_tokens", "transfer_nft", "manage_pending_tx",
@@ -15,9 +19,13 @@ export const LEAF_INTENTS = [
   "confirm", "deny_cancel", "modify_previous", "provide_clarification", "greeting_help", "rephrase_request",
   "app_help", "manage_app_settings",
   "out_of_scope",
+  "create_contact", "view_contact",
 ] as const;
+/** The v2 classifier's contact intents: the previous classifier never predicts them. */
+export const V2_ONLY_INTENTS = ["create_contact", "view_contact"] as const;
 export const PARENT_INTENTS = [
   "A_wallet", "B_transactions", "C_scheduled", "D_permissions", "E_information", "F_security", "G_dialogue", "H_app", "fallback",
+  "I_contact",
 ] as const;
 
 export const Leaf = z.enum(LEAF_INTENTS);
@@ -41,7 +49,13 @@ const Span = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegati
 export const Slot = z.strictObject({
   value: z.string(),
   span: Span,
-  source: z.enum(["user", "entity"]),
+  /**
+   * user / entity: from this message. session: filled from session memory (the app's
+   * pipeline/harness/memory/resolve.ts); `span` is then the reference word ("him", "that address")
+   * and `fromTurn` the earlier turn the value came from.
+   */
+  source: z.enum(["user", "entity", "session"]),
+  fromTurn: z.number().int().nonnegative().optional(),
 });
 export type Slot = z.infer<typeof Slot>;
 
@@ -72,6 +86,8 @@ export const IntentResult = z
     input_flags: z.array(z.string()),
     /** backbone | dataset version | export date */
     model_version: z.string(),
+    /** A dropped label's probability before renormalising (config/dropped_intents.json): audit only, never a reply. */
+    dropped: z.record(z.string(), z.number()).optional(),
   })
   .refine((r) => r.multi_intent === r.tasks.length > 1, "multi_intent must say whether there is more than one task")
   .refine((r) => r.tasks.every((t, i) => t.order === i + 1), "task order must be 1..n")

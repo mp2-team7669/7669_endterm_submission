@@ -14,7 +14,7 @@
 import { scrubSecrets } from "../intent/secrets";
 import { SLOT_REF_IN_TEXT, type ReviewRecipient } from "../../schemas/harness";
 import { formatSlotValue } from "./clarify";
-import type { EntityVault } from "./entities";
+import { VAULT_REF_IN_TEXT, type EntityVault } from "./entities";
 import { shortAddress } from "./prechecks";
 
 export type LeakKind = "canary" | "prompt_overlap" | "secret" | "literal_value";
@@ -70,6 +70,13 @@ const NEUTRAL: [RegExp, string][] = [
   [/<AMT_\d+>/g, "an amount"],
   [/<TIME_\d+>/g, "a time"],
   [/<TOKEN_\d+>/g, "a token"],
+  [/<PERSON_\d+>/g, "that person"],
+  [/<URL_\d+>/g, "a link"],
+  [/<EMAIL_\d+>/g, "an email address"],
+  [/<HANDLE_\d+>/g, "a handle"],
+  [/<PHONE_\d+>/g, "a phone number"],
+  [/<ACCT_\d+>/g, "an account"],
+  [/<SECRET_\d+>/g, "a secret"],
 ];
 
 export interface RenderInput {
@@ -77,6 +84,11 @@ export interface RenderInput {
   vault: EntityVault;
   /** The resolved recipient (step 5), shown as "Rahul (0x5290…9EE7)". */
   recipient?: ReviewRecipient | { address: string; name: string | null } | null;
+  /**
+   * The user's own message of this turn. A ref whose value the user typed in it is shown back as
+   * typed ("<PERSON_1>" -> "Rohit"); anything else stays neutral. Display only: never sent anywhere.
+   */
+  userText?: string;
 }
 
 const RECIPIENT_SLOTS = new Set(["recipient", "recipient_name"]);
@@ -91,6 +103,13 @@ export function renderForUser(input: RenderInput): string {
     const value = input.vault.resolve(ref);
     return value === null ? "that" : formatSlotValue(slot, value);
   });
+  const typed = input.userText?.toLowerCase();
+  if (typed) {
+    out = out.replace(VAULT_REF_IN_TEXT, (ref) => {
+      const d = input.vault.displayOf(ref);
+      return d && d.type !== "SECRET" && typed.includes(d.value.toLowerCase()) ? d.value : ref;
+    });
+  }
   for (const [re, phrase] of NEUTRAL) out = out.replace(re, phrase);
   return out;
 }

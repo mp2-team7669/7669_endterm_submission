@@ -85,7 +85,7 @@ async function warmUp(model: Awaited<ReturnType<typeof getIntentModel>>): Promis
   for (let round = 0; round < 2; round++) {
     for (const p of WARM_UP) {
       scrubSecrets(p);
-      const plan = await planTasks(p, (t) => model.classify(t));
+      const plan = await planTasks(p, (t) => model.classifyKept(t));
       for (const t of plan.tasks) slotsForTask(t, p);
     }
   }
@@ -149,7 +149,8 @@ export async function classifyIntent(raw: string, opts: { assets?: AssetSource }
       inputFlags.add("input_truncated");
     }
 
-    const source = opts.assets ? { assets: opts.assets, opts: {} } : (configured ??= { assets: nodeAssetSource(), opts: {} });
+    // The configured source keeps its options (wasmPaths) when it is also passed explicitly.
+    const source = opts.assets ? { assets: opts.assets, opts: opts.assets === configured?.assets ? configured.opts : {} } : (configured ??= { assets: nodeAssetSource(), opts: {} });
     const model = await getIntentModel(source.assets, source.opts);
     await warmUp(model);
 
@@ -165,7 +166,7 @@ export async function classifyIntent(raw: string, opts: { assets?: AssetSource }
       });
     }
 
-    const plan = await planTasks(text, (t) => model.classify(t));
+    const plan = await planTasks(text, (t) => model.classifyKept(t));
     if (plan.splitUndone) inputFlags.add("split_undone");
     if (plan.tooManyTasks) inputFlags.add("too_many_tasks");
     const toRaw = (s: [number, number]) => scrub!.toRawSpan(s[0], s[1]);
@@ -206,6 +207,8 @@ export async function classifyIntent(raw: string, opts: { assets?: AssetSource }
       };
     });
 
+    const dropped: Record<string, number> = {};
+    for (const p of plan.tasks) for (const [l, v] of Object.entries(p.classification.dropped ?? {})) dropped[l] = Math.max(dropped[l] ?? 0, v);
     return IntentResult.parse({
       status: tasks.reduce<IntentStatus>((s, t) => worstStatus(s, t.status), "ok"),
       multi_intent: tasks.length > 1,
@@ -213,6 +216,7 @@ export async function classifyIntent(raw: string, opts: { assets?: AssetSource }
       tasks,
       input_flags: [...inputFlags].sort(),
       model_version: model.modelVersion,
+      ...(Object.keys(dropped).length ? { dropped } : {}),
     });
   } catch (e) {
     logger.error("classifyIntent failed", { error: e instanceof Error ? e.name : typeof e, message: safeMessage(e, raw) });

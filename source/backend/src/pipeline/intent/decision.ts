@@ -40,6 +40,45 @@ export type DecisionConfig = z.infer<typeof DecisionConfig>;
 
 export type ModelStatus = "ok" | "ambiguous" | "unsupported" | "unknown" | "sensitive";
 
+export const DroppedIntents = z.object({ _comment: z.string().optional(), dropped_intents: z.array(z.string()) });
+
+/**
+ * PLACEHOLDER(harmful-dropped). Labels the trained heads still have but the app no longer predicts (config/dropped_intents.json, until the next
+ * retraining). Their probability is removed and the rest renormalised, so the top intent, margin, alternatives and
+ * status are worked out without them. Returns the removed probabilities, for the audit only.
+ */
+export function dropLabels(probs: ArrayLike<number>, labels: readonly string[], dropped: readonly string[]): { probs: Float64Array; dropped: Record<string, number> } {
+  const out = Float64Array.from(probs);
+  const removed: Record<string, number> = {};
+  let kept = 0;
+  labels.forEach((l, i) => {
+    if (dropped.includes(l)) {
+      removed[l] = out[i]!;
+      out[i] = 0;
+    } else kept += out[i]!;
+  });
+  if (kept > 0) for (let i = 0; i < out.length; i++) out[i] = out[i]! / kept;
+  return { probs: out, dropped: removed };
+}
+
+/**
+ * dropLabels for the app's ranking. A dropped label never hands its place to a safety intent: when the original top
+ * was dropped and a safety intent would take over, the safety intents leave the ranking too. They are still judged by
+ * their threshold on the original probabilities (decide()'s `safety`), so a real one still makes the task sensitive.
+ */
+export function keptRanking(probs: ArrayLike<number>, labels: readonly string[], cfg: DecisionConfig, dropped: readonly string[]): { probs: Float64Array; dropped: Record<string, number> } {
+  const kept = dropLabels(probs, labels, dropped);
+  const top = (p: ArrayLike<number>) => labels[Array.prototype.indexOf.call(p, Math.max(...Array.from(p)))]!;
+  if (!dropped.includes(top(probs)) || !cfg.safety.intents.includes(top(kept.probs))) return kept;
+  return { probs: dropLabels(probs, labels, [...dropped, ...cfg.safety.intents]).probs, dropped: kept.dropped };
+}
+
+/** decide() as the app runs it: ranked without the dropped labels (keptRanking), safety judged on the original `probs`. */
+export function decideKept(probs: ArrayLike<number>, distance: number, labels: readonly string[], cfg: DecisionConfig, dropped: readonly string[]) {
+  const kept = keptRanking(probs, labels, cfg, dropped);
+  return { ...kept, decision: decide(kept.probs, distance, labels, cfg, { probs, ignore: dropped }) };
+}
+
 export interface Decision {
   intent: string;
   confidence: number;
@@ -97,8 +136,18 @@ export function oodDistance(embedding: ArrayLike<number>, centroids: readonly (r
   return 1 - best;
 }
 
-/** Steps 4–8 for one prompt, from its final probabilities and distance. */
-export function decide(probs: ArrayLike<number>, distance: number, labels: readonly string[], cfg: DecisionConfig): Decision {
+/**
+ * Steps 4–8 for one prompt, from its final probabilities and distance. After dropLabels, `safety` gives the
+ * probabilities before renormalising and the dropped labels: the threshold judges the kept safety intents on their
+ * original values, so dropping a label never pushes another one over it.
+ */
+export function decide(
+  probs: ArrayLike<number>,
+  distance: number,
+  labels: readonly string[],
+  cfg: DecisionConfig,
+  safety: { probs: ArrayLike<number>; ignore: readonly string[] } = { probs, ignore: [] },
+): Decision {
   // descending, ties keep the lower index (numpy argsort(-p, kind="stable"))
   const order = Array.from({ length: probs.length }, (_, i) => i).sort((a, b) => probs[b]! - probs[a]! || a - b);
   const top = order[0]!;
@@ -108,7 +157,7 @@ export function decide(probs: ArrayLike<number>, distance: number, labels: reado
   const idx = new Map(labels.map((l, i) => [l, i]));
   const p = (label: string) => probs[idx.get(label)!]!;
 
-  const sensitive = cfg.safety.intents.filter((l) => p(l) >= cfg.safety.threshold);
+  const sensitive = cfg.safety.intents.filter((l) => !safety.ignore.includes(l) && safety.probs[idx.get(l)!]! >= cfg.safety.threshold);
   if (sensitive.length) return { intent, confidence, status: "sensitive", flags: sensitive.map((l) => `safety:${l}`), alternatives: [] };
 
   const flags: string[] = [];

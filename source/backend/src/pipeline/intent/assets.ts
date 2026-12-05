@@ -63,4 +63,8 @@ export const ASSET_FILES = {
   heads: "config/heads.json",
   lexical: "config/lexical.json",
   decision: "config/decision_config.json",
+  /** Labels no longer predicted (decision.ts dropLabels); not part of the parity-hashed export. */
+  dropped: "config/dropped_intents.json",
+  /** The preference classifier (pipeline/prefs), not the intent model. */
+  prefModel: "config/pref_svm.json",
 } as const;

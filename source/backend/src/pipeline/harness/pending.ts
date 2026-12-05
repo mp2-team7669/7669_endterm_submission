@@ -442,7 +442,10 @@ function resolveChoice(pending: PendingRequest, chosen: Leaf, input: MergeInput,
     parent: parentOf(chosen),
     status: "needs_info",
     candidates: [],
-    slots: {},
+    // Values from session memory (source "session", the app's memory/resolve.ts) are kept: they aren't
+    // in the messages' text, so re-filling can't find them. Typed values still overwrite them. Without
+    // session memory no slot has this source, so this starts from {} exactly as before.
+    slots: Object.fromEntries(Object.entries(pending.slots).filter(([, s]) => s.source === "session")),
     flags: [],
     missing: missingFor(chosen, {}),
   };

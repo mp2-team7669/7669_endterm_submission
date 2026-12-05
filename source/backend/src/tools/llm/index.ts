@@ -10,8 +10,11 @@ export { createLlmTools, LLM_TOOL_NAMES, roughPct, type LlmToolDeps, type LlmToo
 export { defaultBackends, type LlmToolBackends, type LlmToolPlatform } from "./backends";
 export { availableSlots, literalValueReason, refArg, toolArgsReason, unknownRefReason, type RefArgOptions } from "./reasons";
 
-/** Parents whose requests may reach the LLM (F_security and fallback never do). */
-export type LlmParent = Exclude<Parent, "F_security" | "fallback">;
+/**
+ * Parents whose requests may reach the LLM (F_security and fallback never do; I_contact is the v2
+ * classifier's contact parent, handled by code, which the previous pipeline never sees).
+ */
+export type LlmParent = Exclude<Parent, "F_security" | "fallback" | "I_contact">;
 
 /**
  * Which tools the prompt of each parent lists (WP5 buildPrompt). llm.webSearch is listed for

@@ -29,7 +29,7 @@ import { EstimateRequest } from "../tx/schemas";
 import { defineTool, type ToolDefinition } from "./registry";
 
 export interface ReadToolDeps {
-  platform: Pick<Platform, "wallet" | "drafts">;
+  platform: Pick<Platform, "wallet" | "drafts"> & Partial<Pick<Platform, "rpc">>;
   /** RPC client for a chain. Defaults to the chain's configured URL (same default as tx/estimate.ts). */
   getRpc?: (chain: ChainConfig) => RpcClient;
 }
@@ -76,6 +76,11 @@ export function createReadTools(deps: ReadToolDeps): ToolDefinition[] {
       args: z.strictObject({ hash: Hash, chainId: ChainId.optional() }),
       async run({ hash, chainId }) {
         const chain = getChain(chainId ?? DEFAULT_CHAIN_ID);
+        if (deps.platform.rpc?.transactionStatus) {
+          if (chain.numericId !== 11155111) throw new Error("The wallet broker only queries Sepolia.");
+          const status = await deps.platform.rpc.transactionStatus(hash);
+          return { ...status, receipt: status.receipt && { feeEth: status.receipt.fee } };
+        }
         const rpc = getRpc(chain);
         // Same steps as the "send.status" handler in backend/server/bridge.ts. Repeated on purpose
         // (agreed with ast, 2026-11-23): sharing it would mean editing the teammates' sidecar code,

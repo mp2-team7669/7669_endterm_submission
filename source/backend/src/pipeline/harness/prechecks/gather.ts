@@ -5,8 +5,9 @@
  *
  * Runs in the agent worker: only Platform.rpc reads (READ_METHODS), no viem clients, no Node APIs.
  */
-import { encodeFunctionData, getAddress, isAddress, namehash, parseAbi, zeroAddress } from "viem";
-import { normalize } from "viem/ens";
+import { isAddress } from "viem";
+import { resolveEns } from "../../../chain/ens";
+export { ENS_REGISTRY, resolveEns } from "../../../chain/ens";
 import { getEthBalance, getTokenBalances } from "../../../chain/balances";
 import { getChain, SEPOLIA } from "../../../chain/config";
 import { fromQuantity } from "../../../chain/encoding";
@@ -21,13 +22,9 @@ import { isEth, looksLike, parseAmount, resolveAmount, spentTokenSlot, verifiedT
 import { slippageBps } from "./swap";
 import type { ChainState, QuoteState, RecipientState, SlotValues } from "./types";
 
-/** ENS registry (same address on mainnet and Sepolia). */
-export const ENS_REGISTRY = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e";
 /** Tip when the node has no eth_maxPriorityFeePerGas (same fallback as tx/fee.ts). TODO(rpc-owner): rough. */
 const FALLBACK_TIP = 1_500_000_000n;
 const DEFAULT_SLIPPAGE_BPS = 50;
-
-const ensAbi = parseAbi(["function resolver(bytes32 node) view returns (address)", "function addr(bytes32 node) view returns (address)"]);
 
 export interface GatherDeps {
   platform: Pick<Platform, "rpc" | "wallet" | "prices" | "drafts">;
@@ -51,17 +48,6 @@ async function settle<T>(p: Promise<T>): Promise<T | null> {
   } catch {
     return null;
   }
-}
-
-const word = (hex: string): string => `0x${hex.slice(-40)}`;
-
-/** The address an ENS name points to on Sepolia, or null. */
-export async function resolveEns(rpc: RpcClient, name: string): Promise<string | null> {
-  const node = namehash(normalize(name));
-  const resolver = word(await rpc.request<string>("eth_call", [{ to: ENS_REGISTRY, data: encodeFunctionData({ abi: ensAbi, functionName: "resolver", args: [node] }) }, "latest"]));
-  if (!isAddress(resolver) || resolver.toLowerCase() === zeroAddress) return null;
-  const addr = word(await rpc.request<string>("eth_call", [{ to: resolver, data: encodeFunctionData({ abi: ensAbi, functionName: "addr", args: [node] }) }, "latest"]));
-  return isAddress(addr) && addr.toLowerCase() !== zeroAddress ? getAddress(addr) : null;
 }
 
 /** What the user typed for the recipient, by kind. */

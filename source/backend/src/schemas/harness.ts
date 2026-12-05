@@ -213,7 +213,13 @@ export const HarnessAudit = z.strictObject({
   /** The rule that ended the turn, e.g. "security.prompt_guard", "route.unsupported", "plan.slot_mismatch", a decider rule. */
   rule: z.string().min(1),
   intent: z
-    .strictObject({ status: IntentStatus, intents: z.array(Leaf), input_flags: z.array(z.string()) })
+    .strictObject({
+      status: IntentStatus,
+      intents: z.array(Leaf),
+      input_flags: z.array(z.string()),
+      /** A dropped label's probability (config/dropped_intents.json), for monitoring: never changes the reply. */
+      dropped: z.record(z.string(), z.number()).optional(),
+    })
     .nullable(),
   stages: z.array(StageReport),
   skippedChecks: z.array(z.string()),
@@ -422,6 +428,8 @@ export const LlmStatus = z.strictObject({
   tor: z.enum(["ready", "starting", "failed"]),
   keyConfigured: z.boolean(),
   attested: z.record(z.string(), z.strictObject({ ok: z.boolean(), checkedAt: z.number(), detail: z.string().max(300) })),
+  /** Web search (Tavily): no key, the last search failed, or available. The sidecar always sets it. */
+  webSearch: z.enum(["available", "no_key", "error"]).optional(),
 });
 export type LlmStatus = z.infer<typeof LlmStatus>;
 

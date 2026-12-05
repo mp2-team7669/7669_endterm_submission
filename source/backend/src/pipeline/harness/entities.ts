@@ -6,6 +6,9 @@
  *       and a ref says nothing about the value. A later per-profile key makes refs persistent with
  *       no other change. Two values whose short refs collide get a longer one.
  *   amounts, exact times, unknown tokens        ->  <AMT_1> / <TIME_1> / <TOKEN_1>
+ *   names, URL paths, emails, handles, phones,
+ *   account refs, API-key-shaped secrets         ->  <PERSON_1> / <URL_1> / <EMAIL_1> / <HANDLE_1> /
+ *                                                    <PHONE_1> / <ACCT_1> / <SECRET_1>
  *       numbered in order of first use within the session; the same value keeps its number.
  *   the current request's slots                 ->  {{slot.recipient}}
  *
@@ -17,13 +20,13 @@ import { concat, sha256, stringToBytes, toHex } from "viem";
 import { SLOT_REF, slotRef } from "../../schemas/harness";
 
 export const HASHED_TYPES = ["ADDR", "ENS", "TX", "HEX"] as const;
-export const NUMBERED_TYPES = ["AMT", "TIME", "TOKEN"] as const;
+export const NUMBERED_TYPES = ["AMT", "TIME", "TOKEN", "PERSON", "URL", "EMAIL", "HANDLE", "PHONE", "ACCT", "SECRET"] as const;
 export type RefType = (typeof HASHED_TYPES)[number] | (typeof NUMBERED_TYPES)[number];
 
 const HASHED: ReadonlySet<string> = new Set(HASHED_TYPES);
 
 /** A ref made by refFor(), anywhere in a text. */
-export const VAULT_REF_IN_TEXT = /\b(?:ADDR|ENS|TX|HEX)_[0-9a-f]{4,64}\b|<(?:AMT|TIME|TOKEN)_\d+>/g;
+export const VAULT_REF_IN_TEXT = /\b(?:ADDR|ENS|TX|HEX)_[0-9a-f]{4,64}\b|<(?:AMT|TIME|TOKEN|PERSON|URL|EMAIL|HANDLE|PHONE|ACCT|SECRET)_\d+>/g;
 
 /** HMAC-SHA256 (RFC 2104) over viem's synchronous sha256, so it runs the same in Node and the worker. */
 export function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
@@ -50,7 +53,7 @@ export interface CurrentSlot {
 
 export class EntityVault {
   private readonly byKey = new Map<string, string>();
-  private readonly byRef = new Map<string, { type: RefType; value: string }>();
+  private readonly byRef = new Map<string, { type: RefType; value: string; display: string }>();
   private readonly counters = new Map<RefType, number>();
   private slots: Readonly<Record<string, CurrentSlot>> = {};
 
@@ -85,7 +88,7 @@ export class EntityVault {
       ref = `<${type}_${n}>`;
     }
     this.byKey.set(mapKey, ref);
-    this.byRef.set(ref, { type, value: canon });
+    this.byRef.set(ref, { type, value: canon, display: value.trim() });
     return ref;
   }
 
@@ -127,6 +130,12 @@ export class EntityVault {
     if (!entry) return null;
     const name = this.slotFor(entry.value, entry.type);
     return name ? this.slots[name]!.value : null;
+  }
+
+  /** The value behind a ref as the user first typed it, for showing back to that user only. Never sent. */
+  displayOf(ref: string): { type: RefType; value: string } | null {
+    const e = this.byRef.get(ref);
+    return e ? { type: e.type, value: e.display } : null;
   }
 
   /** Values that must never appear in outgoing text (for the gate's last scan). Kept in memory only. */
