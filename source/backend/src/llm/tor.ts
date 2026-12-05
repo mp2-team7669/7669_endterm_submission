@@ -18,7 +18,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { logger } from "../utils/logger";
-import { transactionRoot } from "../wallet/localPaths";
+import { restrictToOwner, transactionRoot } from "../wallet/localPaths";
 
 export interface TorRequestInit {
   method?: "GET" | "POST";
@@ -160,10 +160,16 @@ function removeEmptyFiles(dir: string): void {
   }
 }
 
+/** The cache folder, owner-only like the RPC client's: its guard state is this computer's relay choice. */
+export function openTorCache(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  restrictToOwner(dir);
+}
+
 /** The LLM's Tor cache holds only relay directory data and guard state: clearing it means one slower start. */
 function clearCache(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
+  openTorCache(dir);
   logger.warn("The LLM's Tor cache was damaged and has been cleared; the next connection starts fresh");
 }
 
@@ -175,6 +181,7 @@ function clearCache(dir: string): void {
 async function createTorClient(cacheDir: string): Promise<TorClientLike> {
   await verifyTorJs();
   const tor = await import("tor-js/wasm-file");
+  openTorCache(cacheDir);
   removeEmptyFiles(cacheDir);
   const storage = tor.storage.addLocking(boundedCache(new tor.storage.FilesystemStorage(cacheDir)), "paws-tor");
   const client = new tor.TorClient({ storage, logLevel: "warn" });

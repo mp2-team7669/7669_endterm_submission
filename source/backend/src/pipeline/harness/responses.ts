@@ -41,6 +41,15 @@ export const responses = {
       ? "I found an answer, but the local safety check that reviews web results isn't installed, so I'm not showing it. Install it with `pnpm harness models pull judge`. Nothing was prepared or sent."
       : "I found an answer, but the local safety check couldn't review it, so I'm not showing it. Please try again. Nothing was prepared or sent.",
   planMismatch: "The plan I made didn't match exactly what you asked for, so I stopped. Nothing was prepared or sent. Please try again.",
+  /** A plan named a recipient, amount or other value this message didn't contain (multiTask.foreignRefs). */
+  planForeignRef: (missing: "recipient" | "amount" | null) =>
+    missing === "recipient"
+      ? 'Who should receive it? Please send the whole request again with the name or address, for example "send 0.02 eth to Kabir".'
+      : missing === "amount"
+        ? 'How much should I use? Please send the whole request again with the amount, for example "send 0.02 eth to Kabir".'
+        : "My plan used something you didn't say in this message, so I stopped. Nothing was prepared or sent. Please say the whole request again.",
+  planFieldBinding:
+    'I couldn\'t tell which amount goes to whom. Please say each payment with its own amount, for example "send 0.01 eth to Alice and 0.02 eth to Bob".',
   outputLeak: "I can't show that answer. Could you ask in a different way?",
   policyBlocked: (reason: string) => `I can't prepare that: it's outside your wallet's limits (${reason}).`,
   chooseAccount: "Pick a wallet and account first, then ask again.",

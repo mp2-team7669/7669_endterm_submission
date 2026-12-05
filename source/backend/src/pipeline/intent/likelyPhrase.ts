@@ -29,8 +29,8 @@
  * "block" alone: every word mistyped 98%, 4 typos 90%, 6 typos 100%; 0.1% of those chunks (all
  * machine output: build logs, tables), no parity-fixture prompt, no list of real words.
  */
-import { sha256 } from "viem";
-import { BIP39_WORDS, readWords, type PhraseWord } from "./secrets";
+import { BIP39_WORDS, checksumOk, readWords, type PhraseWord } from "./secrets";
+import { phraseViews } from "./phraseViews";
 
 const LIST = new Set(BIP39_WORDS);
 const INDEX = new Map(BIP39_WORDS.map((w, i) => [w, i]));
@@ -121,14 +121,7 @@ function nearest(w: string, english: ReadonlySet<string> | undefined): string | 
 
 type Mark = "E" | "T" | "R" | null;
 
-/** BIP-39 checksum of 12 list words (4 bits of SHA-256 of the 128-bit entropy). */
-export function checksumOk(words: readonly string[]): boolean {
-  const bits = words.map((w) => INDEX.get(w)!.toString(2).padStart(11, "0")).join("");
-  const entropy = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) entropy[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
-  const first = sha256(entropy, "bytes")[0]!;
-  return first >> 4 === parseInt(bits.slice(128), 2);
-}
+export { checksumOk };
 
 export type PhraseLevel = "block" | "hold";
 
@@ -137,9 +130,16 @@ export type PhraseLevel = "block" | "hold";
  * is the set of English words (englishWords); without it only rule B runs and nothing is "block".
  */
 export function likelyPhraseLevel(raw: string, english?: ReadonlySet<string>): PhraseLevel | null {
-  const a = level(readWords(raw), english);
-  if (a === "block") return a;
-  return level(readWords(raw, true), english) ?? a;
+  let found: PhraseLevel | null = null;
+  // the message as typed and its views (phraseViews.ts: a phrase in disguise)
+  for (const view of phraseViews(raw)) {
+    for (const digits of [false, true]) {
+      const l = level(readWords(view, digits), english);
+      if (l === "block") return l;
+      found ??= l;
+    }
+  }
+  return found;
 }
 
 /** True when the message may hold a recovery phrase, even mistyped (either level). */
@@ -200,7 +200,8 @@ function markWords(words: readonly PhraseWord[], english: ReadonlySet<string> | 
  */
 export function phraseExposure(raw: string, english?: ReadonlySet<string>): { run: number; level: PhraseLevel | null } {
   let run = 0;
-  for (const part of raw.split(SENTENCE_END)) {
+  // the message as typed and its views (phraseViews.ts: a phrase in disguise)
+  for (const part of phraseViews(raw).flatMap((view) => view.split(SENTENCE_END))) {
     for (const digits of [false, true]) {
       const words = readWords(part, digits);
       const { marks } = markWords(words, english);

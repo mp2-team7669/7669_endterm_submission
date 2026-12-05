@@ -14,6 +14,7 @@
  */
 import { ACTION_INTENT, SLOT_REF, type ProposalPlan } from "../../schemas/harness";
 import { parseRecurrenceText, parseStartLocal } from "../../schedule/recurrence";
+import { getToken } from "../../swap/aggregator";
 import type { Leaf } from "../../schemas/intent";
 import type { ActionProposal, Schedule } from "../orchestrator/decider";
 import type { EntityVault } from "./entities";
@@ -102,8 +103,9 @@ export function planCheck(input: PlanCheckInput): PlanCheckResult {
   const token = value("token");
   if (!recipient || !amount || !token) return mismatch("transfer fields are missing");
   if (!sameSymbol(amount.token, token)) return mismatch("the amount is not in the token being sent");
-  if (!sameSymbol(token, "ETH")) return { ok: false, rule: "plan.unsupported", detail: "token sends from chat" };
-  const transfer = { to: recipient.address, value: amount.value, chainId: SEPOLIA_CHAIN_ID, data: "0x" };
+  const tokSym = token.toUpperCase();
+  if (tokSym !== "ETH" && !getToken(tokSym)) return { ok: false, rule: "plan.unsupported", detail: `token '${token}' is not supported` };
+  const transfer = { to: recipient.address, value: amount.value, ...(tokSym !== "ETH" ? { token: tokSym } : {}), chainId: SEPOLIA_CHAIN_ID, data: "0x" };
   if (plan.action === "transfer") return { ok: true, proposal: { kind: "transfer", transfer } };
 
   const schedule = scheduleFrom(value("recurrence"), value("start_time"), input.timezone);

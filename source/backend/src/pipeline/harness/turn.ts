@@ -39,7 +39,7 @@ import { DEFAULT_CONFIG, pipelineOptions, switchMode, switchModes, type Security
 import { createLlmTools, llmToolsFor, type LlmParent } from "../../tools/llm";
 import { cleanMessage, createToolRegistry } from "../../tools/registry";
 import { logger } from "../../utils/logger";
-import { finalAnswerText, toAlignmentTrace, toolOutputText } from "../orchestrator/alignmentTrace";
+import { proposalAnswer, recipientSource, toAlignmentTrace, toolOutputText } from "../orchestrator/alignmentTrace";
 import type { ActionProposal, Decision } from "../orchestrator/decider";
 import { prepareDraft, type AgentDraft } from "../orchestrator/draft";
 import { buildPrompt, outputSchema, promptParentFor, systemPromptTexts, type PromptLibrary, type PromptMessage } from "./buildPrompt";
@@ -168,10 +168,11 @@ export async function runHarnessTurn(deps: HarnessDeps, raw: unknown): Promise<H
 
 type Body =
   | { kind: "answer"; text: string; source: "fixed" | "fast_path" | "llm" }
-  | { kind: "clarify"; text: string; missing: string[]; options: { intent: Leaf; label: string }[] }
+  | { kind: "clarify"; text: string; missing: string[]; options: { intent: Leaf; prompt: string }[] }
   | { kind: "blocked"; text: string }
   | { kind: "draft"; text: string; draft: AgentDraft; review: ReviewCard }
   | { kind: "schedule_form"; text: string; prefill: Extract<HarnessResponse, { kind: "schedule_form" }>["prefill"]; formAvailable: boolean }
+  | { kind: "tx_form"; text: string; prefill: Extract<HarnessResponse, { kind: "tx_form" }>["prefill"]; missing: string[] }
   | { kind: "error"; code: "input_too_long" | "llm_unreachable" | "internal"; text: string };
 
 function respond(st: TurnState, totalMs: number, step: HarnessStep, rule: string, body: Body): HarnessResponse {
@@ -198,7 +199,9 @@ function respond(st: TurnState, totalMs: number, step: HarnessStep, rule: string
             ? { ...common, kind: "draft" as const, draft: body.draft, review: body.review }
             : body.kind === "schedule_form"
               ? { ...common, kind: "schedule_form" as const, prefill: body.prefill, formAvailable: body.formAvailable }
-              : { ...common, kind: "error" as const, code: body.code };
+              : body.kind === "tx_form"
+                ? { ...common, kind: "tx_form" as const, prefill: body.prefill, missing: body.missing }
+                : { ...common, kind: "error" as const, code: body.code };
   return HarnessResponse.parse(out);
 }
 
@@ -362,8 +365,8 @@ async function turn(deps: HarnessDeps, msg: HarnessMessage, st: TurnState, now: 
   return finish(await okTask(deps, st, rt.task, messages, text, ctx, done, time, check, mode, newId));
 }
 
-function options(candidates: readonly Leaf[]): { intent: Leaf; label: string }[] {
-  return candidates.slice(0, 3).map((intent) => ({ intent, label: describeIntent(intent) }));
+function options(candidates: readonly Leaf[]): { intent: Leaf; prompt: string }[] {
+  return candidates.slice(0, 3).map((intent) => ({ intent, prompt: describeIntent(intent) }));
 }
 
 function taskFromPending(p: PendingRequest): IntentTask {
@@ -588,7 +591,15 @@ async function okTask(
   let alignmentBlocked = false;
   const needAlignment = opts.alignmentScope === "always" || loop.trace.length > 0 || proposal !== null;
   if (needAlignment) {
-    const trace = toAlignmentTrace(userGoal, loop.trace, finalAnswerText(finalText, proposal ?? undefined));
+    const rec = report?.resolved.recipient;
+    const answer = proposal
+      ? proposalAnswer(finalText, proposal, {
+          ...(proposal.kind === "transfer" && rec && rec.address.toLowerCase() === proposal.transfer.to.toLowerCase()
+            ? { recipient: { source: recipientSource(rec.label, rec.name), name: rec.name } }
+            : {}),
+        })
+      : finalText;
+    const trace = toAlignmentTrace(userGoal, loop.trace, answer);
     const r = await time("alignment", () => check("Alignment Check", () => platform.security.align(trace)));
     if (r) {
       st.stages.push(guardStage(r));
@@ -666,7 +677,7 @@ async function afterDecision(
     chain.pricesUsd.ETH = eth === null ? null : Number(eth);
   }
   const review = reviewCard(outcome.draft, reviewRecipient, chain, st.warnings);
-  return done("8_draft", decision.rule, { kind: "draft", text: responses.draftReady(outcome.draft.kind), draft: outcome.draft, review });
+  return done("8_draft", decision.rule, { kind: "draft", text: responses.draftReady(outcome.draft.kind === "swap" ? "swap" : "send"), draft: outcome.draft, review });
 }
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -690,6 +701,9 @@ export function reviewCard(draft: AgentDraft, recipient: ReviewRecipient | null,
       maxTotal: p.maxTotal ? `${p.maxTotal} ETH` : null,
       warnings: [...warnings],
     };
+  }
+  if (draft.kind === "batch") {
+    throw new Error("Batch drafts are handled by turnV2.");
   }
   const q = draft.preview.quote;
   return {

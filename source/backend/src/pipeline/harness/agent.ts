@@ -5,6 +5,7 @@
  * In the worker: configureIntent(urlAssetSource("/agent-assets"), { wasmPaths: "/ort/" }) first, then
  * createPipelineAgent({ platform, assets: urlAssetSource("/agent-assets") }). In Node: nodeAssetSource().
  */
+import type { DocumentLifecycle } from "./turnV2";
 import type { ContactCandidate } from "../../contacts/fromChat";
 import type { ContactSignal } from "../prefs/classify";
 import { MemoryContacts, type Contacts } from "../../contacts/types";
@@ -153,7 +154,15 @@ export function createPipelineAgentV2(opts: {
   sessionSaved?: (sessionId: string) => number;
   taggerOnly?: boolean;
   onStage?: (stage: string) => void;
-}): PipelineAgent & { reset(sessionId: string): void; lastIntent(): { result: unknown; ms: number } | null; lastTrace(): TurnTraceStep[]; takeContactCandidates(): ContactCandidate[] } {
+  /** Payment links from chat (paymentLinks.ts; reply kind "payment_link"). Unset: the turn is unchanged. */
+  paymentLinks?: boolean;
+}): PipelineAgent & {
+  reset(sessionId: string): void;
+  lastIntent(): { result: unknown; ms: number } | null;
+  lastTrace(): TurnTraceStep[];
+  takeContactCandidates(): ContactCandidate[];
+  documents(): Promise<DocumentLifecycle>;
+} {
   const remote = opts.platform.llmRemote;
   const transport: LlmTransport =
     opts.transport ??
@@ -172,6 +181,7 @@ export function createPipelineAgentV2(opts: {
       ...(opts.wasmPaths ? { wasmPaths: opts.wasmPaths } : {}),
       ...(opts.contactSignal ? { contactSignal: opts.contactSignal } : {}),
       ...(opts.sessionSaved ? { sessionSaved: opts.sessionSaved } : {}),
+      ...(opts.paymentLinks ? { paymentLinks: true } : {}),
     }).catch((e) => {
       harness = null;
       throw e;
@@ -201,6 +211,7 @@ export function createPipelineAgentV2(opts: {
           text: m.data.text,
           ctx: m.data.ctx,
           ...(m.data.localModel ? { localModel: m.data.localModel } : {}),
+          ...(m.data.document ? { document: m.data.document } : {}),
           ...(opts.timezone ? { timezone: opts.timezone } : {}),
           ...(opts.onStage ? { onStage: opts.onStage } : {}),
           ...(signal ? { signal } : {}),
@@ -251,6 +262,8 @@ export function createPipelineAgentV2(opts: {
     async warm() {
       return remote ? remote.warm().catch(() => null) : null;
     },
+    /** The harness's document lifecycle (spec document-attachments §5), for the app's watchTx outcomes. */
+    documents: async () => (await load()).documentLifecycle(),
     reset(sessionId: string) {
       lastIntentSnapshot = null;
       lastTraceSteps = [];

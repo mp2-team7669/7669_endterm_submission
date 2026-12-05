@@ -9,15 +9,11 @@
  * - Nothing is sent before the model's attestation check passed (attest.ts: DCAP-verified TDX quotes of the gateway
  *   and the model plus the binding checks), re-checked every ATTESTATION_TTL_MS. A failed check -> error
  *   "attestation", nothing sent.
- * - Every message content is encrypted (e2ee.ts, NEAR E2EE v2) to the ATTESTED model key, which is pinned
- *   (X-Model-Pub-Key): an honest gateway answers 421 rather than routing elsewhere. The reply is decrypted with a
- *   fresh per-request key; one that doesn't decrypt is refused ("attestation"). Protects against passive readers only:
- *   an active gateway can swap X-Client-Pub-Key or inject messages (PLACEHOLDER(e2ee-v3)). No plaintext fallback.
+ * - NEAR E2EE v3 (e2ee.ts) encrypts each message to the attested model key and authenticates the fresh reply key
+ *   and message field label. X-Model-Pub-Key pins routing and a reply that fails decryption is refused.
  * - The whole request (path, headers incl. the API key, body) travels as Oblivious HTTP (ohttp.ts) to the ATTESTED
- *   gateway key config; a missing or failing OHTTP path sends nothing. Nothing without genuine TEE hardware between
- *   us and the gateway can read or change it; the measurements are pinned (pins.ts), but a front running NEAR's exact
- *   composes on its own TDX hardware passes (NEAR's KMS allows any device, TODO(security)). A front can still add an
- *   outer Authorization (NEAR lets it override ours) or replay a request.
+ *   gateway key config. Holders of the attested gateway key can open the envelope. NEAR's KMS allows any matching
+ *   device (pins.ts, TODO(security)). An outer Authorization can override ours and the request can be replayed.
  * - Every reply's signature (signature.ts) must verify with the attested model key over exactly the body we sent and
  *   the bytes we received, else it is not used ("attestation"); fetched through the same OHTTP path.
  * - 421 (the pinned key is no longer served): re-attest (at most once a minute per model) and resend once.
@@ -40,7 +36,7 @@ import { DEFAULT_ACCEPTED_TCB } from "../security/switches";
 import { attestModel, type AttestationResult } from "./attest";
 import type { AttestationPins } from "./pinSchema";
 import { IntelCollateral } from "./dcap";
-import { E2eeFailure, encryptTo, newClientKey, type ClientKey } from "./e2ee";
+import { E2eeFailure, newClientKey, type ClientKey } from "./e2ee";
 import { bhttpRequest, bhttpResponse, encapsulate, OhttpFailure } from "./ohttp";
 import { replySignatureProblem } from "./signature";
 import type { TorFetcher } from "./tor";
@@ -180,7 +176,8 @@ export class NearClient {
 
     // last check before anything leaves the device
     for (const m of req.messages) {
-      const leaks = scanLeftovers(m.content);
+      // our system prompt is checked for values, not for part of a phrase (scanLeftovers: ownText)
+      const leaks = scanLeftovers(m.content, undefined, [], { ownText: m.role === "system" });
       if (leaks.length) return fail("refused_unmasked", `refused to send unmasked ${leaks.join(", ")}`, false);
     }
     const key = this.opts.apiKey()?.trim();
@@ -293,14 +290,14 @@ export class NearClient {
     | { kind: "unsealable" }
     | { kind: "ohttp"; outcome: "attestation" | "unavailable" | "bad_request"; detail: string; status?: number }
   > {
+    const client = newClientKey();
     let messages: { role: string; content: string }[];
     try {
-      messages = req.messages.map((m) => ({ role: m.role, content: encryptTo(pinned.modelKey, m.content) }));
+      messages = req.messages.map((m) => ({ role: m.role, content: client.sealMessage(pinned.modelKey, m.content) }));
     } catch (e) {
       if (e instanceof E2eeFailure) return { kind: "unsealable" };
       throw e;
     }
-    const client = newClientKey();
     const body = {
       model: req.model,
       messages,
@@ -316,7 +313,7 @@ export class NearClient {
       "x-signing-algo": "ed25519",
       "x-client-pub-key": client.publicHex,
       "x-model-pub-key": pinned.modelKey,
-      "x-encryption-version": "2",
+      "x-encryption-version": "3",
       "x-encrypt-all-fields": "true",
     };
     const r = await this.sealed("POST", "/chat/completions", headers, sent, key, pinned.ohttp, req.timeoutMs);

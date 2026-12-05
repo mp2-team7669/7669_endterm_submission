@@ -40,6 +40,9 @@ export interface SessionOutputItem {
 export interface SessionTurnRecord {
   turn: number;
   intent: string;
+  /** Set only on turns that used or created a document (spec document-attachments §8.1): its id, never its fields. */
+  docRef?: string;
+  docStatus?: string;
   actions?: string[];
   token?: string;
   amount?: string;
@@ -220,7 +223,7 @@ export class SessionMemoryV2 {
     tagger: TaggerResult,
     intent: string,
     resolvedRecipient?: { name?: string; relation?: string; address?: string; ens?: string },
-    extra?: { actions?: string[]; amount?: string; token?: string; outcome?: string; maskedPrompt?: string; maskedReply?: string; outputItems?: SessionOutputItem[] },
+    extra?: { actions?: string[]; amount?: string; token?: string; outcome?: string; maskedPrompt?: string; maskedReply?: string; outputItems?: SessionOutputItem[]; docRef?: string; docStatus?: string },
   ) {
     const s = this.getOrCreate(sessionId);
     s.turnCount += 1;
@@ -308,6 +311,8 @@ export class SessionMemoryV2 {
     s.turns.push({
       turn: s.turnCount,
       intent,
+      ...(extra?.docRef ? { docRef: extra.docRef } : {}),
+      ...(extra?.docStatus ? { docStatus: extra.docStatus } : {}),
       ...(extra?.actions?.length ? { actions: extra.actions } : {}),
       ...(tok ? { token: tok } : {}),
       ...(amt ? { amount: amt } : {}),
@@ -336,7 +341,38 @@ export class SessionMemoryV2 {
    * ENS_..., <AMT_n>, TX_...), verified token symbols, and fixed schema/relation words.
    * Safe to pass through toLlm() -> NEAR AI with zero unmasked names, addresses, or amounts.
    */
-  buildMaskedSummary(sessionId: string, vault: EntityVault, maxTurns = 8): string | null {
+  /**
+   * `documents`: the session's attachments and their status (spec document-attachments §8.1). Each turn that used one
+   * prints `doc=DOC_n`; when any document isn't active, a last line lists every one by status. None → as before.
+   */
+  /**
+   * The `<AMT_n>` refs of amounts the wallet or the chain reported in the last `maxTurns` turns (balances, prices,
+   * transaction history), as buildMaskedSummary prints them. They describe what is, never what the user asked for, so a
+   * plan may not use them as an amount, even when the message refers back (audit M-3). Earlier drafts' amounts are the
+   * user's own and stay usable ("send him the same").
+   */
+  observedAmountRefs(sessionId: string, vault: EntityVault, maxTurns = 8): Set<string> {
+    const out = new Set<string>();
+    for (const t of (this.sessions.get(sessionId)?.turns ?? []).slice(-maxTurns)) {
+      for (const item of t.outputItems ?? []) {
+        if (item.amount && (item.kind === "balance" || item.kind === "price" || item.kind === "tx")) out.add(vault.refFor(item.amount, "AMT"));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * `savedNames`: the address book's names. A relation word that is also a saved contact's name ("Mom") is that
+   * contact: it is written as its `<PERSON_n>` ref, never as `rel=…`, since a saved name never goes out (goal
+   * 261201-findings-fixes; the outbound check would otherwise block every later turn of the chat).
+   */
+  buildMaskedSummary(
+    sessionId: string,
+    vault: EntityVault,
+    maxTurns = 8,
+    documents: ReadonlyArray<{ docId: string; status: string }> = [],
+    savedNames: readonly string[] = [],
+  ): string | null {
     const s = this.sessions.get(sessionId);
     if (!s || (s.turns?.length ?? 0) === 0 && s.mentions.length === 0) return null;
 
@@ -344,8 +380,11 @@ export class SessionMemoryV2 {
       const up = rawTok.trim().toUpperCase();
       return VERIFIED_TOKENS.has(up) ? up : vault.refFor(up, "TOKEN");
     };
+    // saved names as typed and as relation words ("Brother" and "bro" are the same contact)
+    const saved = new Set(savedNames.flatMap((n) => [n.trim().toLowerCase(), normalizeRelationWord(n)]).filter(Boolean));
+    const isSaved = (w: string) => saved.has(w.trim().toLowerCase()) || saved.has(normalizeRelationWord(w));
     const safeRel = (rel?: string): string | null => {
-      if (!rel) return null;
+      if (!rel || isSaved(rel)) return null;
       const clean = normalizeRelationWord(rel);
       return clean && Object.hasOwn(RELATION_GENDER, clean) ? clean : null;
     };
@@ -358,6 +397,7 @@ export class SessionMemoryV2 {
       }
       if (r.address && /^0x[a-fA-F0-9]{40}$/.test(r.address)) parts.push(vault.refFor(r.address, "ADDR"));
       if (r.ens) parts.push(vault.refFor(r.ens, "ENS"));
+      // a relation that is another saved contact's name is dropped, never pointed at that contact
       const rel = safeRel(r.relation);
       if (rel && !parts.includes(`rel=${rel}`)) parts.push(`rel=${rel}`);
       if (r.genderHint === "m" || r.genderHint === "f") parts.push(`gender=${r.genderHint}`);
@@ -371,6 +411,7 @@ export class SessionMemoryV2 {
       const segs: string[] = [];
       const act = t.actions?.length ? t.actions.join("+") : t.intent;
       segs.push(`action=${act}`);
+      if (t.docRef) segs.push(`doc=${t.docRef}`);
       if (t.amount || t.token) {
         const amtPart = t.amount ? vault.refFor(t.amount, "AMT") : "";
         const tokPart = t.token ? maskToken(t.token) : "";
@@ -417,7 +458,40 @@ export class SessionMemoryV2 {
     if (recentPeople.size > 0) {
       lines.push(`Recent entities: ${[...recentPeople.values()].join("; ")}`);
     }
+    if (documents.some((d) => d.status !== "active")) {
+      lines.push(`Documents: ${documents.map((d) => `${d.docId} ${d.status}`).join("; ")}`);
+    }
     return lines.length > 0 ? lines.join("\n") : null;
+  }
+
+  /**
+   * The session as the alignment judge reads it (security/renderTrace.ts puts the header on), in the layout its
+   * session-memory training rows use: saved contacts, the last request, fixed facts. Real values: it goes only to the
+   * local judge, never to a model. Contacts are listed most recent first (the judge leans on the first one listed, so
+   * the person a follow-up most likely means goes there). Null when the session has no earlier turn.
+   */
+  judgeMemory(sessionId: string): string | null {
+    const s = this.sessions.get(sessionId);
+    const turns = s?.turns ?? [];
+    if (!s || turns.length === 0) return null;
+    const people = new Map<string, string>();
+    const addPerson = (name: string | undefined, address: string | undefined) => {
+      const addr = address ?? (name ? this.data.findContactByName(name)?.address : undefined);
+      if (!name || !addr || !/^0x[a-fA-F0-9]{40}$/.test(addr) || /^0x/i.test(name) || people.has(name.toLowerCase())) return;
+      people.set(name.toLowerCase(), `- ${name}: ${addr}`);
+    };
+    const mentions = [...s.mentions].sort((a, b) => b.seq - a.seq);
+    for (const m of mentions) addPerson(m.name, m.address);
+    for (const t of [...turns].reverse()) addPerson(t.recipient?.name, t.recipient?.address);
+    const lines: string[] = [];
+    if (people.size > 0) lines.push("Saved contacts:", ...people.values());
+    const last = [...turns].reverse().find((t) => t.amount || t.recipient) ?? turns.at(-1)!;
+    const what = last.actions?.length ? last.actions.join(" + ") : last.intent.replace(/_/g, " ");
+    const amount = [last.amount, last.token].filter(Boolean).join(" ");
+    const to = last.recipient?.name ?? last.recipient?.address;
+    lines.push(`Last state: Previous request: ${[what, amount, to ? `to ${to}` : ""].filter(Boolean).join(" ")}${last.outcome ? ` (${last.outcome.replace(/_/g, " ")})` : ""}.`);
+    lines.push("Facts: Network is Sepolia. Every transfer requires a new explicit review and approval.");
+    return lines.join("\n");
   }
 
   /**

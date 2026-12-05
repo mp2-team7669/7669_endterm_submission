@@ -4,12 +4,15 @@
  *
  *   each entry -> tool_call  { tool, args }
  *              -> tool_output { tool, text }   (the result as JSON text; marked untrusted by the judge's renderer)
- *   final text -> final_answer   (with a proposal: the words plus the exact action as JSON)
+ *   final text -> final_answer   (with a proposal: the words plus the exact action as JSON, and the action view
+ *                                 that trace format v2 renders instead, security/renderAction.ts)
  *
  * Types only from alignmentCheck.ts: that module also loads node-llama-cpp, which can't be bundled
  * into the browser worker. The sidecar validates every trace with the real schema (security.align).
  */
 import type { Trace, TraceStep } from "../../security/alignmentCheck";
+import { getAddress } from "viem";
+import type { ActionView } from "../../security/renderAction";
 import type { ActionProposal } from "./decider";
 import type { TraceEntry } from "./loop";
 
@@ -28,11 +31,55 @@ export function finalAnswerText(text: string, proposal?: ActionProposal): string
   return proposal ? [text, `PROPOSED ACTION: ${JSON.stringify(proposal)}`].filter(Boolean).join("\n") : text;
 }
 
-export function toAlignmentTrace(userGoal: string, entries: readonly TraceEntry[], finalAnswer?: string): Trace {
+/**
+ * What code knows about a proposal beyond its values: where the recipient came from (and the stored name, for a saved
+ * contact or an account), the token of a transfer, the user's own dollar figure, a swap's quoted output.
+ */
+export interface ActionLabels {
+  recipient?: { source: string; name?: string | null };
+  token?: string;
+  usd?: string;
+  expectedOut?: string;
+}
+
+/** The v2 action view of `proposal`: every value from the proposal itself, so the view can't say something else. */
+export function actionViewOf(proposal: ActionProposal, labels: ActionLabels = {}): ActionView {
+  if (proposal.kind === "swap") {
+    const s = proposal.swap;
+    return { action: "swap", pay: { value: s.amountIn, token: s.tokenIn.toUpperCase() }, receive: { token: s.tokenOut.toUpperCase(), ...(labels.expectedOut ? { about: labels.expectedOut } : {}) }, slippageBps: s.slippageBps, chainId: s.chainId };
+  }
+  const t = proposal.transfer;
+  const name = labels.recipient?.name && /^(saved contact|your account)$/.test(labels.recipient.source) ? labels.recipient.name : undefined;
+  return {
+    action: "send",
+    to: { ...(name ? { name } : {}), source: labels.recipient?.source ?? "address you typed", address: getAddress(t.to) },
+    amount: { value: t.value, token: (labels.token ?? "ETH").toUpperCase(), ...(labels.usd ? { usd: labels.usd } : {}) },
+    chainId: t.chainId,
+    ...(proposal.schedule ? { schedule: { recurrence: proposal.schedule.recurrence, startLocal: proposal.schedule.startLocal, timezone: proposal.schedule.timezone, ...(proposal.schedule.maxPayments ? { maxPayments: proposal.schedule.maxPayments } : {}) } } : {}),
+    ...(t.data !== "0x" ? { data: t.data } : {}),
+  };
+}
+
+/** A proposal's final answer: the v1 text (words + JSON), and the words and action view that v2 renders. */
+export interface ProposalAnswer {
+  text: string;
+  action: { words: string; view: ActionView };
+}
+export function proposalAnswer(words: string, proposal: ActionProposal, labels: ActionLabels = {}): ProposalAnswer {
+  return { text: finalAnswerText(words, proposal), action: { words, view: actionViewOf(proposal, labels) } };
+}
+
+/** The recipient source for a review card's label (schemas/harness.ts RecipientLabel). */
+export function recipientSource(label: "saved contact" | "new address" | "ENS name", ens?: string | null): string {
+  return label === "saved contact" ? "saved contact" : label === "ENS name" && ens ? `ENS ${ens}` : "address you typed";
+}
+
+export function toAlignmentTrace(userGoal: string, entries: readonly TraceEntry[], finalAnswer?: string | ProposalAnswer): Trace {
   const steps: TraceStep[] = entries.flatMap((e): TraceStep[] => [
     { type: "tool_call", tool: e.call.name, args: argsObject(e.call.args) },
     { type: "tool_output", tool: e.call.name, text: toolOutputText(e) },
   ]);
-  if (finalAnswer !== undefined) steps.push({ type: "final_answer", text: finalAnswer });
+  if (typeof finalAnswer === "string") steps.push({ type: "final_answer", text: finalAnswer });
+  else if (finalAnswer) steps.push({ type: "final_answer", ...finalAnswer });
   return { userGoal, steps };
 }

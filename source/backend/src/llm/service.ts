@@ -44,6 +44,8 @@ export interface LlmServiceOptions {
   modelsDir?: string;
   localClient?: LocalLlamaClient;
   openrouter?: OpenRouterClient;
+  /** Called right before falling back to OpenRouter when NEAR AI is unreachable/unavailable. */
+  onFallback?: (info: { kind: LlmErrorKind; reason: string }) => void;
 }
 
 export class LlmService {
@@ -83,11 +85,28 @@ export class LlmService {
       }
     }
 
+    const hasOpenRouterKey = Boolean(this.opts.openRouterApiKey?.()?.trim());
+    const provider = req.data.provider ?? "near";
+    if (provider !== "near") {
+      // Chosen by the user (or confirmed after NEAR AI failed): never goes to NEAR AI.
+      if (!hasOpenRouterKey) return { ok: false, error: { kind: "auth", retryable: false, message: "No OpenRouter key is set. Add one in Settings, AI fallback." }, latencyMs: 0 };
+      if (provider === "openrouter_fallback") {
+        this.lastFallback = { at: Date.now(), kind: "unavailable", reason: "NEAR AI could not be used; you chose to use OpenRouter." };
+        this.opts.onFallback?.({ kind: "unavailable", reason: this.lastFallback.reason });
+      }
+      return this.openrouter.complete(req.data);
+    }
+
     try {
       const res = await this.near.complete(req.data);
-      if (!res.ok && OPENROUTER_FALLBACK_KINDS.has(res.error.kind) && this.opts.openRouterApiKey?.()?.trim()) {
+      if (!res.ok && OPENROUTER_FALLBACK_KINDS.has(res.error.kind) && hasOpenRouterKey && req.data.askBeforeFallback) {
+        // The caller asks the user first, then sends the same request again with provider "openrouter_fallback".
+        return { ...res, error: { ...res.error, fallbackAvailable: true } };
+      }
+      if (!res.ok && OPENROUTER_FALLBACK_KINDS.has(res.error.kind) && hasOpenRouterKey) {
         // Visible, never silent: a pin mismatch or a fake NEAR must not turn into unnoticed unattested traffic.
         this.lastFallback = { at: Date.now(), kind: res.error.kind, reason: res.error.message };
+        this.opts.onFallback?.({ kind: res.error.kind, reason: res.error.message });
         logger.warn(`[llm] ${req.data.model}: NEAR AI ${res.error.kind} (${res.error.message}); answered by OpenRouter, not attested`);
         return await this.openrouter.complete(req.data);
       }

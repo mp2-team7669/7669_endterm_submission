@@ -5,10 +5,10 @@
  */
 import { z } from "zod";
 
-export const NotificationCategory = z.enum(["transaction", "receive", "schedule", "swap", "security"]);
+export const NotificationCategory = z.enum(["transaction", "receive", "schedule", "swap", "security", "price"]);
 export const NotificationPriority = z.enum(["normal", "important"]);
 export const NotificationProducer = z.enum(["rust", "node", "both"]);
-export const ResourceType = z.enum(["transaction", "schedule", "occurrence", "authorization", "swap", "incoming_transfer"]);
+export const ResourceType = z.enum(["transaction", "schedule", "occurrence", "authorization", "swap", "incoming_transfer", "price_alert"]);
 
 export const EventSpec = z
   .object({

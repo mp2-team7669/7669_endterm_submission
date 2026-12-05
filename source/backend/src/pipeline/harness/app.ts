@@ -30,6 +30,7 @@
  *
  * Nothing here signs, broadcasts or reaches a model: signing stays in the UI (features/actions).
  */
+import { z } from "zod";
 import { DbContacts } from "../../contacts/db";
 import { contactLines, recipientOrigin, type RecipientOrigin } from "../../contacts/fromChat";
 import { PendingCards, PendingContacts, type PendingContact } from "../../contacts/pending";
@@ -48,8 +49,14 @@ import type { Extractor } from "../prefs/extractor";
 import { PreferenceProvider, type PrefEvent } from "../prefs/provider";
 import { createPipelineAgent, createPipelineAgentV2 } from "./agent";
 import type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep } from "./turnV2";
+import type { PaymentOutcome } from "../documents/store";
 export type { TurnTraceCategory, TurnTraceStatus, TurnTraceStep };
 import { checkWholeMessage, GATE_MAX_CHARS } from "./appGate";
+import { ALERT_RULE, alertReply, confirmAlertCard, alertLines, type AlertCardAction } from "./appAlerts";
+import { answerPnl, isPnlQuestion, PNL_RULE } from "./appPnl";
+import { readReminder, REMINDER_RULE, saveReminder } from "./appReminders";
+import { wantsPaymentLink } from "./paymentLinks";
+import { readAlert } from "../prefs/alerts";
 import { AppMemory, type Collision, type MemoryValue } from "./appMemory";
 import { saveContact } from "./appContacts";
 import { applySafetyStatements, confirmSafetyChange, createSafetyWarnings, displaySettings, safetyLines, settingsText, type SafetyChange } from "./appSafety";
@@ -84,7 +91,22 @@ export interface AppMessage {
   confirmedNotPhrase?: boolean;
   /** Active on-device local model id when local mode is selected in the UI. */
   localModel?: string;
+  /**
+   * An invoice the user attached: only Rust's opaque handle (spec document-attachments §2.2.4). Anything else in
+   * this field (JSON, bytes, a path) is refused; the extraction itself is taken from Rust by the handle.
+   */
+  attachment?: unknown;
 }
+
+/** The only shape `AppMessage.attachment` may have. */
+const Attachment = z.strictObject({ handle: z.string().regex(/^[0-9a-f]{64}$/) });
+
+/** Fixed lines for attachments that can't be used. */
+export const attachmentLines = {
+  invalid: "That attachment isn't valid. Use the Attach button to add an invoice.",
+  unavailable: "Attaching invoices isn't available here.",
+  expired: "That attachment expired or was already used. Attach the invoice again.",
+} as const;
 
 /** The rule of a message held because it may hold a recovery phrase (goal seed-typo-guard). */
 export const LIKELY_PHRASE_RULE = "security.likely_mnemonic";
@@ -129,7 +151,9 @@ export type AppPrefEvent =
   /** A safety warning made less strict from chat waits for its confirm card (v2). Saved only by confirmSafety. */
   | { type: "safety_pending"; item: PendingSafetyCard; inReply: false; note: null }
   /** A spending-limit change waiting for the PIN on its card (v2). The UI saves it through Rust; the agent never does. */
-  | { type: "limit_pending"; item: LimitChange & { id: string }; inReply: false; note: null };
+  | { type: "limit_pending"; item: LimitChange & { id: string }; inReply: false; note: null }
+  /** A price alert to create, delete or move, waiting for its confirm card (goal 261130-price-alerts). Saved only by confirmAlert. */
+  | { type: "alert_pending"; item: { id: string; label: string }; inReply: false; note: null };
 
 export type { PendingContact };
 
@@ -171,8 +195,18 @@ export interface AppAgent {
   confirmSafety(id: string, choice?: number): Promise<{ ok: boolean; line: string }>;
   /** The user pressed Cancel. False if there was no such card. */
   dismissSafety(id: string): boolean;
+  /** Confirm on a price-alert card (`alert_pending`): the values are checked again, then Rust saves. At most once. */
+  confirmAlert?(id: string): Promise<{ ok: boolean; line: string }>;
+  /** Cancel on a price-alert card. */
+  dismissAlert?(id: string): boolean;
   /** Bootstraps Tor and checks attestation in the sidecar. Sends no prompt. */
   warm(): Promise<LlmStatus | null>;
+  /** A payment drafted from an invoice was broadcast (spec document-attachments §5): the invoice becomes pending. */
+  markDocumentBroadcast?(sessionId: string, docId: string, txHash: string): Promise<void>;
+  /** watchTx's outcome for that payment: confirmed → paid; dropped / failed → back to active with a warning. */
+  markDocumentOutcome?(sessionId: string, docId: string, outcome: PaymentOutcome): Promise<void>;
+  /** The user dismissed the invoice: the harness and Rust both drop it. */
+  dismissDocument?(sessionId: string, docId: string): Promise<void>;
   /** DEV ONLY: the classification the last turn actually used (v2), for the trace's intent row. */
   lastIntent?(): { result: unknown; ms: number } | null;
   /** DEV ONLY: full chronological trace of every step executed in the last v2 turn. */
@@ -213,6 +247,27 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The reply to an attachment that can't be used: nothing ran and nothing was stored. */
+function attachmentRefused(sessionId: string, messageId: string, rule: string, text: string): HarnessResponse {
+  return HarnessResponse.parse({
+    kind: "blocked",
+    sessionId,
+    messageId,
+    text,
+    warnings: [],
+    audit: {
+      step: "1_receive",
+      rule,
+      intent: null,
+      stages: [],
+      skippedChecks: [],
+      llm: null,
+      config: { switches: switchModes(DEFAULT_CONFIG), pipeline: pipelineOptions(DEFAULT_CONFIG) },
+      timingsMs: { total: 0 },
+    },
+  });
 }
 
 /** The held or blocked reply to a likely recovery phrase: nothing ran and nothing was sent or kept. */
@@ -542,6 +597,8 @@ export function createAppAgent(o: AppAgentOptions): AppAgent {
  *   - Real recipientOrigin badge on drafts added from chat
  */
 export function createAppAgentV2(o: AppAgentOptions): AppAgent {
+  /** Each session's last attachment handle, to dismiss the record Rust keeps for payments (spec §2.2.10). */
+  const docHandles = new Map<string, string>();
   const newId = o.newId ?? (() => globalThis.crypto.randomUUID());
   const wallets = () => o.platform.wallet.listWallets();
   const store: NonNullable<Platform["preferences"]> = o.platform.preferences ?? {
@@ -627,6 +684,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
   let queue: Promise<unknown> = Promise.resolve();
   const pending = new PendingContacts(newId);
   const pendingSafety = new PendingCards<PendingSafetyCard>();
+  const pendingAlerts = new PendingCards<{ id: string; createdAt: number; card: AlertCardAction }>();
   // English words for the likely-phrase check, read once from the intent model's tokenizer. If it
   // can't be read the check still runs, without its typo rule.
   let english: Promise<ReadonlySet<string> | undefined> | null = null;
@@ -720,6 +778,45 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
         return { response: fixedAnswer(m.sessionId, msgId, LIMIT_RULE, r.line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
       }
     }
+    // What kind of message this is (config/chat_svm.json), once, for the P&L and price-alert steps below.
+    // Never with an attachment, and never for a payment-link request (the turn's payment-link path owns
+    // those: "payment request 0.01 eth for my profit share" is not a P&L question).
+    const chatIntent =
+      o.extractor.chatIntent && m.attachment === undefined && text.length <= GATE_MAX_CHARS && !wantsPaymentLink(text)
+        ? await within(o.extractor.chatIntent(text), o.extractorTimeoutMs ?? EXTRACTOR_TIMEOUT_MS).catch(() => null)
+        : null;
+    // "Am I in profit on ETH?": answered from the P&L the screens show (appPnl.ts), never by the model.
+    // Whole-message only (no payment words); the account is the one in use.
+    if (m.ctx?.from && isPnlQuestion(chatIntent, text)) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, PNL_RULE, await answerPnl(o.platform, m.ctx.from, text), gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    // "Alert me if ETH drops below 1500": the model said it's about alerts, and code read what to do
+    // (prefs/alerts.ts); anything code can't act on goes to the turn. A change is only a card here.
+    const alertAsk = o.platform.priceAlerts ? readAlert(text, chatIntent) : null;
+    if (alertAsk && o.platform.priceAlerts) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        const r = await alertReply(alertAsk, { alerts: o.platform.priceAlerts, prices: o.platform.prices });
+        if (r.card) emit({ type: "alert_pending", item: { id: pendingAlerts.put({ id: newId(), createdAt: Date.now(), card: r.card }).id, label: r.card.label }, inReply: false, note: null });
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, ALERT_RULE, r.line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
+    // Explicit personal reminders are handled by the isolated native helper, never by an LLM promise.
+    // The helper owns persistence, its login-time daemon and OS notification delivery while PAWS is closed.
+    const reminder = o.platform.reminders ? readReminder(text, o.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone) : null;
+    if (reminder && o.platform.reminders) {
+      const gate = await checkWholeMessage(agentPlatform, text);
+      if (gate.ok) {
+        const line = "question" in reminder ? reminder.question : await saveReminder(reminder, o.platform.reminders);
+        lastAppTrace = preTrace;
+        return { response: fixedAnswer(m.sessionId, msgId, REMINDER_RULE, line, gate, Date.now() - t0), notes: [], recipientOrigin: null };
+      }
+    }
     let safetyParsed = parseSafetyStatements(text);
     // The patterns missed it, but the model may read it as a loosening ("tone down the alerts"): the whole
     // message becomes one statement. The model can't tell "keep showing the full address" from "stop
@@ -786,6 +883,18 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       throw new DOMException("Turn aborted", "AbortError");
     }
 
+    // Documents (spec document-attachments §2.2.4): only Rust's handle; the extraction is taken from Rust once.
+    let document: { docKey: string; extraction: unknown } | undefined;
+    if (m.attachment !== undefined) {
+      const att = Attachment.safeParse(m.attachment);
+      if (!att.success) return { response: attachmentRefused(m.sessionId, msgId, "doc.attachment_shape", attachmentLines.invalid), notes: [], recipientOrigin: null };
+      if (!o.platform.documents) return { response: attachmentRefused(m.sessionId, msgId, "doc.unavailable", attachmentLines.unavailable), notes: [], recipientOrigin: null };
+      const taken = await o.platform.documents.take(att.data.handle, m.sessionId).catch(() => null);
+      if (!taken) return { response: attachmentRefused(m.sessionId, msgId, "doc.handle_invalid", attachmentLines.expired), notes: [], recipientOrigin: null };
+      document = taken;
+      docHandles.set(m.sessionId, att.data.handle);
+    }
+
     let response: HarnessResponse;
     try {
       response = await agent.handleMessage(
@@ -795,6 +904,7 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
           text: turnText,
           ...(ctx ? { ctx } : {}),
           ...(m.localModel ? { localModel: m.localModel } : {}),
+          ...(document ? { document } : {}),
         },
         signal ? { signal } : undefined,
       );
@@ -889,9 +999,13 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
     sessionId: () => current,
     newChat() {
       agent.reset(current);
+      const handle = docHandles.get(current);
+      if (handle) void o.platform.documents?.dismiss(handle).catch(() => {});
+      docHandles.delete(current);
       prefs.reset();
       pending.clear();
       pendingSafety.clear();
+      pendingAlerts.clear();
       savedFromChat.delete(current);
       lastAppTrace = [];
       current = newSessionId(newId);
@@ -919,7 +1033,25 @@ export function createAppAgentV2(o: AppAgentOptions): AppAgent {
       return option ? confirmSafetyChange(o.platform, option) : { ok: false, line: safetyLines.expired };
     },
     dismissSafety: (id) => pendingSafety.drop(id),
+    async confirmAlert(id) {
+      const p = pendingAlerts.take(id);
+      if (!p || !o.platform.priceAlerts) return { ok: false, line: alertLines.expired };
+      return confirmAlertCard(p.card, o.platform.priceAlerts);
+    },
+    dismissAlert: (id) => pendingAlerts.drop(id),
     warm: () => agent.warm(),
+    async markDocumentBroadcast(sessionId, docId, txHash) {
+      (await agent.documents()).broadcast(sessionId, docId, txHash);
+    },
+    async markDocumentOutcome(sessionId, docId, outcome) {
+      (await agent.documents()).outcome(sessionId, docId, outcome);
+    },
+    async dismissDocument(sessionId, docId) {
+      (await agent.documents()).dismiss(sessionId, docId);
+      const handle = docHandles.get(sessionId);
+      if (handle) await o.platform.documents?.dismiss(handle).catch(() => {});
+      docHandles.delete(sessionId);
+    },
     lastIntent: () => agent.lastIntent(),
     lastTrace: () => lastAppTrace,
   };

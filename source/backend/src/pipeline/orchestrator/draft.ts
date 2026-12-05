@@ -10,8 +10,8 @@
  *
  * Limit: a swap's output recipient is inside calldata the sidecar builds from `from`; it is not decoded here.
  */
-import { parseEther } from "viem";
-import type { Platform, SendDraft, SwapDraft } from "../../platform/types";
+import { parseEther, parseUnits } from "viem";
+import type { BatchDraft, Platform, SendDraft, SwapDraft } from "../../platform/types";
 import { getToken, NATIVE_ETH } from "../../swap/aggregator";
 import { cleanMessage } from "../../tools/registry";
 import type { ActionProposal } from "./decider";
@@ -22,7 +22,10 @@ export interface AgentContext {
   from: string;
 }
 
-export type AgentDraft = { kind: "send"; preview: SendDraft } | { kind: "swap"; preview: SwapDraft };
+export type AgentDraft =
+  | { kind: "send"; preview: SendDraft }
+  | { kind: "swap"; preview: SwapDraft }
+  | { kind: "batch"; preview: BatchDraft };
 
 export type DraftOutcome =
   | { ok: true; draft: AgentDraft }
@@ -30,12 +33,28 @@ export type DraftOutcome =
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-export async function prepareDraft(drafts: Platform["drafts"], p: ActionProposal, ctx: AgentContext): Promise<DraftOutcome> {
+/** `document`: a payment from an attached invoice, bound in Rust to that invoice's payee (spec §2.2.10). */
+export async function prepareDraft(
+  drafts: Platform["drafts"],
+  p: ActionProposal,
+  ctx: AgentContext,
+  document?: { sessionId: string; docKey: string },
+): Promise<DraftOutcome> {
   let draft: AgentDraft;
   try {
     draft =
       p.kind === "transfer"
-        ? { kind: "send", preview: await drafts.prepareSend({ wallet: ctx.wallet, from: ctx.from, to: p.transfer.to, amount: p.transfer.value }) }
+        ? {
+            kind: "send",
+            preview: await drafts.prepareSend({
+              wallet: ctx.wallet,
+              from: ctx.from,
+              to: p.transfer.to,
+              amount: p.transfer.value,
+              ...(p.transfer.token && p.transfer.token.toUpperCase() !== "ETH" ? { token: p.transfer.token.toUpperCase() } : {}),
+              ...(document ? { document } : {}),
+            }),
+          }
         : {
             kind: "swap",
             preview: await drafts.prepareSwap({
@@ -80,17 +99,26 @@ export function draftMismatches(p: ActionProposal, ctx: AgentContext, d: AgentDr
   if (!eq(d.preview.from, ctx.from)) bad.push("from");
   if (p.kind === "transfer" && d.kind === "send") {
     if (!eq(d.preview.to, p.transfer.to)) bad.push("to");
-    if (d.preview.amountWei !== weiOf(p.transfer.value)) bad.push("amount");
+    const tokSym = p.transfer.token?.trim().toUpperCase() || "ETH";
+    if (tokSym === "ETH") {
+      if (d.preview.amountWei !== weiOf(p.transfer.value)) bad.push("amount");
+    } else {
+      const tok = getToken(tokSym);
+      const expectedRaw = tok ? unitsOf(p.transfer.value, tok.decimals) : null;
+      if (!tok || !eq(d.preview.token, tok.symbol)) bad.push("token");
+      if (expectedRaw === null || d.preview.amountWei !== expectedRaw) bad.push("amount");
+    }
     if (d.preview.chainId !== `eip155:${p.transfer.chainId}`) bad.push("chain");
   } else if (p.kind === "swap" && d.kind === "swap") {
     const q = d.preview.quote;
+    const inTok = getToken(p.swap.tokenIn);
     const out = getToken(p.swap.tokenOut);
-    if (!eq(q?.tokenIn?.address, NATIVE_ETH)) bad.push("tokenIn");
+    if (!inTok || !eq(q?.tokenIn?.address, inTok.address)) bad.push("tokenIn");
     if (!out || !eq(q?.tokenOut?.address, out.address)) bad.push("tokenOut");
-    const wei = weiOf(p.swap.amountIn);
-    if (wei === null || q?.amountInRaw !== wei || d.preview.swap?.value !== wei) bad.push("amount");
+    const rawIn = inTok ? unitsOf(p.swap.amountIn, inTok.decimals) : null;
+    if (rawIn === null || q?.amountInRaw !== rawIn || (inTok?.address === NATIVE_ETH && d.preview.swap?.value !== rawIn)) bad.push("amount");
+    if (inTok?.address === NATIVE_ETH && d.preview.needsApproval !== false) bad.push("approval");
     if (q?.slippageBps !== p.swap.slippageBps) bad.push("slippage");
-    if (d.preview.needsApproval !== false) bad.push("approval"); // ETH in never needs an ERC-20 approve
   } else {
     bad.push("kind");
   }
@@ -100,6 +128,14 @@ export function draftMismatches(p: ActionProposal, ctx: AgentContext, d: AgentDr
 function weiOf(eth: string): string | null {
   try {
     return parseEther(eth).toString();
+  } catch {
+    return null;
+  }
+}
+
+function unitsOf(amount: string, decimals: number): string | null {
+  try {
+    return parseUnits(amount, decimals).toString();
   } catch {
     return null;
   }

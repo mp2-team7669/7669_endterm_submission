@@ -346,6 +346,7 @@ export async function attestModel(tor: Pick<TorFetcher, "fetch">, model: string,
   } catch (e) {
     if (e instanceof CollateralUnavailable) return result(false, `Intel collateral unavailable: ${e.message}`, { transient: true });
     if (e instanceof AttestationFailed) return result(false, e.message);
-    return result(false, "attestation report could not be checked");
+    // The runtime's own error text (e.g. a missing crypto feature on an older Node): it names no key or value.
+    return result(false, `attestation report could not be checked (${e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 140) : "unknown error"})`);
   }
 }

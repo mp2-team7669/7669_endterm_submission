@@ -67,4 +67,6 @@ export const ASSET_FILES = {
   dropped: "config/dropped_intents.json",
   /** The preference classifier (pipeline/prefs), not the intent model. */
   prefModel: "config/pref_svm.json",
+  /** The chat-intent classifier (pnl / price_alert / conditional_trade / none), same format as prefModel. */
+  chatModel: "config/chat_svm.json",
 } as const;

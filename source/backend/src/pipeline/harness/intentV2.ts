@@ -21,7 +21,7 @@ import { decideKept, DroppedIntents, finalProbs, oodDistance, type DecisionConfi
 import { normalise } from "../../pipeline/intent/normalise/index";
 import { escapeRegex } from "../../pipeline/intent/normalise/pyre";
 import { onSlotEdges } from "./mask";
-import { isNotAName, transferRecipientSpans } from "./names";
+import { isNeverAPerson, isNotAName, transferRecipientSpans } from "./names";
 import { foldWidth, GLUED_ADDRESS_RE, parseWordNumberPhrase, TaggerV2, tokenizeWithSpans, WORD_NUMBER_MAP, type TaggerResult } from "./taggerV2";
 import { extractContactSaveInfo, normalizeRelationWord } from "./memoryV2";
 
@@ -135,8 +135,7 @@ export type TaskCardinality = "single_task" | "multi_task_consecutive" | "multi_
 
 export interface ClarifyOptionV2 {
   intent: string;
-  label: string;
-  prompt?: string;
+  prompt: string;
 }
 
 export interface IntentTaskV2 {
@@ -234,7 +233,8 @@ function linearLogits(x: Float64Array, W: number[][], b: number[]): Float64Array
 }
 
 export class IntentClassifierV2 {
-  private encSession: ort.InferenceSession;
+  /** Created on first use: a `taggerOnly` chat never classifies, so it never needs the 90 MB encoder. */
+  private encSession: () => Promise<ort.InferenceSession>;
   private tokenizer: any;
   private heads: HeadsFile;
   private lexical: LexicalModel;
@@ -245,7 +245,7 @@ export class IntentClassifierV2 {
   public readonly tagger: TaggerV2;
 
   private constructor(
-    encSession: ort.InferenceSession,
+    encSession: () => Promise<ort.InferenceSession>,
     tokenizer: any,
     heads: HeadsFile,
     lexical: LexicalModel,
@@ -287,9 +287,17 @@ export class IntentClassifierV2 {
     const tokenizerConfig = await assets.json("models/tokenizer_config_v2.json");
     const tokenizer = new BertTokenizer(tokenizerJson as never, tokenizerConfig as never);
 
-    // Load ONNX sessions sequentially; concurrent WASM session initialization can throw in the browser.
-    const encBytes = await assets.bytes("models/encoder_v2.onnx");
-    const encSession = await ort.InferenceSession.create(encBytes);
+    // Load ONNX sessions sequentially; concurrent WASM session initialization can throw in the browser. The encoder
+    // is created on first use (a failed attempt isn't kept), after the tagger: the phone build leaves it out.
+    let encoder: Promise<ort.InferenceSession> | null = null;
+    const encSession = () =>
+      (encoder ??= assets
+        .bytes("models/encoder_v2.onnx")
+        .then((bytes) => ort.InferenceSession.create(bytes))
+        .catch((e) => {
+          encoder = null;
+          throw e;
+        }));
     const tagger = await TaggerV2.load(assets);
 
     const heads = (await assets.json("config/heads_v2.json")) as HeadsFile;
@@ -354,7 +362,7 @@ export class IntentClassifierV2 {
       attention_mask: toTensor(encoded.attention_mask),
       token_type_ids: encoded.token_type_ids ? toTensor(encoded.token_type_ids) : toTensor(encoded.input_ids, true),
     };
-    const out = await this.encSession.run(feeds);
+    const out = await (await this.encSession()).run(feeds);
     const vec = out.sentence_embedding!.data as Float32Array;
     const f64 = new Float64Array(vec.length);
     let norm2 = 0;
@@ -379,27 +387,7 @@ export class IntentClassifierV2 {
   }
 
   private splitClausesForClassification(rawText: string): string[] {
-    const cleaned = rawText
-      .replace(/\bthn\b/gi, "then")
-      .replace(/\bsned\b/gi, "send")
-      .replace(/\bswp\b/gi, "swap")
-      .replace(/\bchek\b/gi, "check")
-      .replace(/\bblnce\b/gi, "balance")
-      .replace(/\betth\b/gi, "eth");
-    const parts = cleaned
-      .split(/(?:[.;]\s+|\s*(?:,?\s*\band\s+then\b|\bonce\s+that(?:'s|\s+is)?\s+done\b|\bfollowed\s+by\b|\bsubsequently\b|\bafter\s+that\s+finishes\b|\bnext\s+step\b|\bthen\b|\bafterwards\b|\bafter\s+that\b|\balso\b|(?<=\b(?:balance|balances|price|prices|fee|fees|status|history|transactions?|contacts?|portfolio|allowances?|schedules?|news)\b)\s+(?:and|&)\s+(?=(?:eth|ethereum|btc|bitcoin|link|usdc|usdt|dai|wbtc|sol|pepe|uni)\s+(?:price|balance)\b)|,?\s*(?:and|&)\s+(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|fetch|list|view|tell|find|search|look|swap(?!\s+fees?\b)|swapping|send|sending|pay|paying|transfer|transferring|buy|sell|approve|revoke|rebalance|save|schedule|divide|split|explain|what|who|how|rest|remaining|half|quarter)\b|(?:ethereum|arbitrum|base|sepolia)\s+balance\b|(?:my\s+)?(?:last|recent)\s+(?:\d+\s+)?(?:transactions?|txs?|transfers?)\b|my\s+(?:(?:eth|usdc|usdt|dai|btc|sol|link|pepe|uni)\s+)?(?:balance|balances|wallet\s+address|contacts?|schedules?|allowances?|portfolio)\b|(?:(?:eth|ethereum|arbitrum|base|sepolia|current)\s+)?gas\s+(?:fee|fees|price)\b|to\s+[A-Za-z][A-Za-z0-9_]+\s+\$?\d+(?:\.\d+)?|[A-Za-z0-9_]+(?:'s)?\s+(?:wallet\s+)?address\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)?|\$?\d+(?:\.\d+)?%?))|,\s*(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|list|view|what|who|search|swap(?!\s+fees?\b)|swapping|send|pay|transfer|divide|split|approve|revoke)\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)|\$?\d+(?:\.\d+)?%?)))\s*)/i)
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 2);
-    const merged: string[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      if (i + 1 < parts.length && /^(?:on|in|for|using)\s+(?:ethereum|arbitrum|base|sepolia)\s*$/i.test(parts[i]!)) {
-        merged.push(`${parts[i]}, ${parts[i + 1]}`);
-        i++;
-      } else {
-        merged.push(parts[i]!);
-      }
-    }
-    return merged.length > 0 ? merged : [cleaned];
+    return splitUserClauses(rawText);
   }
 
   private predictCardinality(rawText: string, emb: Float64Array, tagger: TaggerResult): { cardinality: TaskCardinality; confidence: number } {
@@ -442,25 +430,25 @@ export class IntentClassifierV2 {
   }
 
   public buildClarifyOptions(_rawText: string, sorted: Array<{ intent?: string; prob: number }>): ClarifyOptionV2[] {
-    const prompts: Record<string, { label: string; prompt: string }> = {
-      send_crypto: { label: "Send ETH", prompt: "Send 0.005 ETH to Bob" },
-      swap_tokens: { label: "Swap tokens", prompt: "Swap 0.005 ETH to USDC" },
-      check_balance: { label: "Check balance", prompt: "Check my ETH balance" },
-      view_portfolio: { label: "View portfolio", prompt: "Show my token holdings" },
-      view_contact: { label: "Show contacts", prompt: "Show my saved contacts" },
-      get_price: { label: "ETH price", prompt: "What is the current ETH price" },
+    const prompts: Record<string, string> = {
+      send_crypto: "Send 0.005 ETH to Bob",
+      swap_tokens: "Swap 0.005 ETH to USDC",
+      check_balance: "Check my ETH balance",
+      view_portfolio: "Show my token holdings",
+      view_contact: "Show my saved contacts",
+      get_price: "What is the current ETH price",
     };
     const opts: ClarifyOptionV2[] = [];
     for (const s of sorted) {
       if (!s.intent || opts.length >= 3) break;
       const p = prompts[s.intent];
-      if (p) opts.push({ intent: s.intent, label: p.label, prompt: p.prompt });
+      if (p) opts.push({ intent: s.intent, prompt: p });
     }
     if (opts.length === 0) {
       opts.push(
-        { intent: "check_balance", label: "Check balance", prompt: "Check my ETH balance" },
-        { intent: "send_crypto", label: "Send ETH", prompt: "Send 0.005 ETH to Bob" },
-        { intent: "swap_tokens", label: "Swap tokens", prompt: "Swap 0.005 ETH to USDC" },
+        { intent: "check_balance", prompt: "Check my ETH balance" },
+        { intent: "send_crypto", prompt: "Send 0.005 ETH to Bob" },
+        { intent: "swap_tokens", prompt: "Swap 0.005 ETH to USDC" },
       );
     }
     return opts;
@@ -650,14 +638,16 @@ export class IntentClassifierV2 {
     } else {
       // the tagger sometimes tags a non-name ("my", "wallet"); the same test the masker uses (names.ts)
       const validContacts = entities.contacts.filter((c) => !/^(save|book)$/i.test(c) && !isNotAName(c));
+      // ...and sometimes a dialogue word as a relation ("Modify" after a pending request): never a recipient
+      const validRelations = entities.relations.filter((r) => !isNeverAPerson(r));
       if (validContacts.length > 0) {
         setSlot("recipient", validContacts[0]!);
       } else if (relM) {
         const cleanRel = normalizeRelationWord(relM[1]!);
         setSlot("recipient", cleanRel, relM[0]);
         setSlot("relation", cleanRel, relM[0]);
-      } else if (entities.relations.length > 0) {
-        const cleanRel = normalizeRelationWord(entities.relations[0]!);
+      } else if (validRelations.length > 0) {
+        const cleanRel = normalizeRelationWord(validRelations[0]!);
         setSlot("recipient", cleanRel);
         setSlot("relation", cleanRel);
       } else if (entities.pronouns.length > 0 && intent !== "modify_previous") {
@@ -1018,4 +1008,30 @@ export class IntentClassifierV2 {
       ...(Object.keys(dropped).length ? { dropped } : {}),
     };
   }
+}
+
+/** The user's message split into clauses (then / and then / also / "and" before a new verb...), typos fixed for the
+ * split only. Pure: shared by the classifier's cardinality and the multi-task plan gate (multiTask.planGate). */
+export function splitUserClauses(rawText: string): string[] {
+  const cleaned = rawText
+    .replace(/\bthn\b/gi, "then")
+    .replace(/\bsned\b/gi, "send")
+    .replace(/\bswp\b/gi, "swap")
+    .replace(/\bchek\b/gi, "check")
+    .replace(/\bblnce\b/gi, "balance")
+    .replace(/\betth\b/gi, "eth");
+  const parts = cleaned
+    .split(/(?:[.;]\s+|\s*(?:,?\s*\band\s+then\b|\bonce\s+that(?:'s|\s+is)?\s+done\b|\bfollowed\s+by\b|\bsubsequently\b|\bafter\s+that\s+finishes\b|\bnext\s+step\b|\bthen\b|\bafterwards\b|\bafter\s+that\b|\balso\b|(?<=\b(?:balance|balances|price|prices|fee|fees|status|history|transactions?|contacts?|portfolio|allowances?|schedules?|news)\b)\s+(?:and|&)\s+(?=(?:eth|ethereum|btc|bitcoin|link|usdc|usdt|dai|wbtc|sol|pepe|uni)\s+(?:price|balance)\b)|,?\s*(?:and|&)\s+(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|fetch|list|view|tell|find|search|look|swap(?!\s+fees?\b)|swapping|send|sending|pay|paying|transfer|transferring|buy|sell|approve|revoke|rebalance|save|schedule|divide|split|explain|what|who|how|rest|remaining|half|quarter)\b|(?:ethereum|arbitrum|base|sepolia)\s+balance\b|(?:my\s+)?(?:last|recent)\s+(?:\d+\s+)?(?:transactions?|txs?|transfers?)\b|my\s+(?:(?:eth|usdc|usdt|dai|btc|sol|link|pepe|uni)\s+)?(?:balance|balances|wallet\s+address|contacts?|schedules?|allowances?|portfolio)\b|(?:(?:eth|ethereum|arbitrum|base|sepolia|current)\s+)?gas\s+(?:fee|fees|price)\b|to\s+[A-Za-z][A-Za-z0-9_]+\s+\$?\d+(?:\.\d+)?|[A-Za-z0-9_]+(?:'s)?\s+(?:wallet\s+)?address\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)?|\$?\d+(?:\.\d+)?%?))|,\s*(?=(?:(?:please\s+|can\s+you\s+)?(?:get|show|check|list|view|what|who|search|swap(?!\s+fees?\b)|swapping|send|pay|transfer|divide|split|approve|revoke)\b|[A-Za-z][A-Za-z0-9_]{1,18}\s+\$?\d+(?:\.\d+)?\s*(?:eth|usdc|usdt|dai|weth|btc|sol)|\$?\d+(?:\.\d+)?%?)))\s*)/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+  const merged: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i + 1 < parts.length && /^(?:on|in|for|using)\s+(?:ethereum|arbitrum|base|sepolia)\s*$/i.test(parts[i]!)) {
+      merged.push(`${parts[i]}, ${parts[i + 1]}`);
+      i++;
+    } else {
+      merged.push(parts[i]!);
+    }
+  }
+  return merged.length > 0 ? merged : [cleaned];
 }

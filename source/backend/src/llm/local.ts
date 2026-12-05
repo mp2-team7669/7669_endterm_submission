@@ -5,7 +5,8 @@
  * cloud privacy masking since prompts and outputs never leave this device.
  * Dynamically imports `node-llama-cpp` so worker and Vite bundles never bundle it.
  */
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
 import type { LlmErrorKind, LlmRequestWire, LlmResponse } from "../schemas/harness";
@@ -32,7 +33,25 @@ export interface LocalLlamaDeps {
   getLlama?: (options?: any) => Promise<any>;
   createModelDownloader?: (options: any) => Promise<any>;
   LlamaChatSession?: any;
+  /** The identity a model file must have. Tests only; the app always uses the catalog's pins. */
+  pinOf?: (spec: LocalModelSpec) => ModelPin;
 }
+
+/** What a model file must be, byte for byte (localCatalog.ts). */
+export interface ModelPin {
+  sha256: string;
+  sizeBytes: number;
+}
+
+/** True when the file at `path` is exactly the pinned file: size first (cheap), then its SHA-256. */
+export async function fileMatchesPin(path: string, pin: ModelPin): Promise<boolean> {
+  if (statSync(path).size !== pin.sizeBytes) return false;
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex") === pin.sha256.toLowerCase();
+}
+
+export const MODEL_INTEGRITY_FAILED = "The model file didn't match its pinned SHA-256, so it was removed and not loaded. Download it again.";
 
 export interface LocalLlamaClientOptions {
   modelsDir?: string;
@@ -48,10 +67,30 @@ export class LocalLlamaClient {
   private readonly defaultModelsDir?: string;
   private readonly deps?: LocalLlamaDeps;
   private readonly activeDownloads = new Map<string, { controller: AbortController; cancel?: () => Promise<void> }>();
+  /** Files already proven this process, keyed by path, valued by size and mtime (re-checked when either changes). */
+  private readonly verified = new Map<string, string>();
 
   constructor(opts?: LocalLlamaClientOptions) {
     this.defaultModelsDir = opts?.modelsDir;
     this.deps = opts?.deps;
+  }
+
+  /**
+   * A model file is used only when it is exactly the pinned file (audit M-11). A file that fails is removed, so a
+   * tampered or truncated download (or one left by `skipExisting`) is never parsed by llama.cpp.
+   */
+  private async checkFile(spec: LocalModelSpec, filePath: string): Promise<boolean> {
+    const st = statSync(filePath);
+    const stamp = `${st.size}:${st.mtimeMs}`;
+    if (this.verified.get(filePath) === stamp) return true;
+    const pin = this.deps?.pinOf?.(spec) ?? { sha256: spec.sha256, sizeBytes: spec.sizeBytes };
+    if (await fileMatchesPin(filePath, pin)) {
+      this.verified.set(filePath, stamp);
+      return true;
+    }
+    this.verified.delete(filePath);
+    rmSync(filePath, { force: true });
+    return false;
   }
 
   private resolveDir(dir?: string): string {
@@ -184,6 +223,7 @@ export class LocalLlamaClient {
       if (!existsSync(filePath)) {
         throw new Error(`Downloaded model file missing: ${filePath}`);
       }
+      if (!(await this.checkFile(spec, filePath))) throw new Error(MODEL_INTEGRITY_FAILED);
 
       const finalBytes = Math.round(spec.sizeGb * 1024 * 1024 * 1024);
       emit(100, finalBytes, finalBytes, true);
@@ -323,6 +363,9 @@ export class LocalLlamaClient {
     try {
       // Lazy load model and context, unloading previous if model changed
       if (this.loadedModelId !== modelId || !this.loadedModel || !this.loadedContext) {
+        if (!(await this.checkFile(spec, filePath))) {
+          return { ok: false, error: { kind: "unavailable", retryable: false, message: MODEL_INTEGRITY_FAILED }, latencyMs: latency() };
+        }
         await this.unload();
         const llama = await this.getLlamaInstance();
         const model = await llama.loadModel({ modelPath: filePath });

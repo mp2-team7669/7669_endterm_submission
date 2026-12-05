@@ -13,7 +13,7 @@ import type { AlignmentResult, Trace } from "../../security/alignmentCheck";
 import { phraseExposure } from "../intent/likelyPhrase";
 import type { LlmMessage, MaskedText, RecipientLabel } from "../../schemas/harness";
 import type { EntityVault } from "./entities";
-import { fixedText, joinMasked, toLlm, type MaskContext, type MaskSpans } from "./mask";
+import { fixedText, joinMasked, ONION_RE, toLlm, type MaskContext, type MaskSpans } from "./mask";
 import { namesNoOne, type NameSources } from "./names";
 import { realData as defaultRealData, type RealData } from "./realData";
 
@@ -24,7 +24,7 @@ const COMMON_NON_NAMES = new Set([
   "any", "every", "each", "someone", "anyone", "everyone", "nobody", "something",
   "bitcoin", "btc", "solana", "solona", "ethereum", "eth", "polygon", "arbitrum",
   "optimism", "base", "avalanche", "sepolia", "mainnet", "testnet", "usdc", "usdt",
-  "dai", "weth", "wbtc", "pepe", "link", "uni", "eurc", "steth", "matic", "pol",
+  "dai", "weth", "wbtc", "pepe", "link", "uni", "eurc", "aave", "pyusd", "gho", "usde", "steth", "matic", "pol",
   "it", "this", "that", "these", "those", "here", "there", "me", "my",
   "you", "your", "yours", "him", "her", "them", "they", "their", "save", "book",
   "wallet", "wallets", "account", "accounts", "address", "addresses", "contract",
@@ -100,6 +100,7 @@ export function scanForUnmaskedPii(
   for (const m of text.matchAll(/(?<![0-9A-Za-z_])[0-9a-fA-F]{20,}(?![0-9A-Za-z_])/g)) {
     if (/[a-f]/i.test(m[0])) leaks.push("raw_hex_run");
   }
+  if (new RegExp(ONION_RE.source, "i").test(text)) leaks.push("onion");
   if (scope === "system") return [...new Set(leaks)];
 
   // the user's words: also links, contact details and names
@@ -300,7 +301,11 @@ export function evaluateTraceAlignment(trace: Trace, data: RealData = defaultRea
  * the user's text masked in one pass with its slot spans and name sources.
  * Throws MaskingRefused if any address, ENS name, secret, or slot value survives masking.
  */
-export function buildMaskedLlmMessages(opts: {
+export function buildMaskedLlmMessages(opts: MaskedLlmInput): LlmMessage[] {
+  return buildMaskedLlmParts(opts).messages;
+}
+
+export interface MaskedLlmInput {
   vault: EntityVault;
   labelOf?: (addr: string) => RecipientLabel | undefined;
   systemText: string;
@@ -310,14 +315,32 @@ export function buildMaskedLlmMessages(opts: {
   spans: MaskSpans;
   /** Optional masked session summary from SessionMemoryV2; wrapped in a defused data block via toLlm(). */
   sessionText?: string | null;
-}): LlmMessage[] {
+  /**
+   * Optional document block (documents/block.ts): built by code from refs only, so it goes through fixedText (our
+   * own text, still scanned for values), defused like the session block, after it and before the user's message.
+   */
+  documentText?: string | null;
+}
+
+/**
+ * The same messages, plus the user's own text masked on its own (no prefix, no session block): what session
+ * memory may record as the turn's prompt.
+ */
+export function buildMaskedLlmParts(opts: MaskedLlmInput): { messages: LlmMessage[]; maskedUser: MaskedText } {
   const ctx: MaskContext = { vault: opts.vault, ...(opts.labelOf ? { labelOf: opts.labelOf } : {}) };
   const sysMasked = fixedText(opts.systemText, ctx);
   const userBodyMasked = toLlm(opts.userText, ctx, opts.spans);
   const parts: MaskedText[] = [];
   if (opts.sessionText?.trim()) {
-    const maskedSession = toLlm(opts.sessionText, ctx).replace(/<(\/?)data\b/gi, "<$1data_");
+    // the address book's and this chat's names are masked here too: a stored reply ("I will…" with a contact Will) or a
+    // relation word that is a contact's name never goes out (goal 261201-findings-fixes)
+    const knownNames = opts.spans?.user?.knownNames ?? [];
+    const maskedSession = toLlm(opts.sessionText, ctx, knownNames.length ? { user: { knownNames } } : undefined).replace(/<(\/?)data\b/gi, "<$1data_");
     parts.push(`<data source="session">\n${maskedSession}\n</data>` as MaskedText);
+  }
+  if (opts.documentText?.trim()) {
+    const maskedDoc = fixedText(opts.documentText, ctx).replace(/<(\/?)data\b/gi, "<$1data_");
+    parts.push(`<data source="document">\n${maskedDoc}\n</data>` as MaskedText);
   }
   parts.push(
     opts.userPrefix
@@ -325,8 +348,11 @@ export function buildMaskedLlmMessages(opts: {
       : userBodyMasked,
   );
   const userMasked: MaskedText = joinMasked(parts, ctx, "\n\n");
-  return [
-    { role: "system", content: sysMasked },
-    { role: "user", content: userMasked },
-  ];
+  return {
+    messages: [
+      { role: "system", content: sysMasked },
+      { role: "user", content: userMasked },
+    ],
+    maskedUser: userBodyMasked,
+  };
 }

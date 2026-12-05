@@ -115,6 +115,16 @@ export function namesNoOne(phrase: string): boolean {
   return words.length > 0 && (words.every((w) => PUBLIC_FIGURES.has(w)) || words.every((w) => RELATION_WORDS.has(w)));
 }
 
+/**
+ * True when every word is a stop word, verb, brand or dialogue word ("modify", "cancel"): not a person
+ * and not a relation either. The tagger sometimes tags one as a relation, so a relation is checked here
+ * the way a contact is checked with `isNotAName`.
+ */
+export function isNeverAPerson(phrase: string): boolean {
+  const words = phrase.toLowerCase().replace(/'s$/, "").split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => NOT_NAMES.has(w));
+}
+
 /** True when a word or phrase is never a name on its own (unless the app knows it as one). */
 export function isNotAName(phrase: string): boolean {
   const words = phrase.toLowerCase().replace(/'s$/, "").split(/\s+/).filter(Boolean);
@@ -135,23 +145,6 @@ function knownNameSpans(raw: string, names: readonly string[]): Span[] {
   }
   return out;
 }
-
-interface PositionRule {
-  re: RegExp;
-  /** Capitalised names only (the phrase is common with ordinary words after it). */
-  capital: boolean;
-}
-
-/** Group 1 is the name (one or two words). The `d` flag gives its offsets. */
-const RULES: readonly PositionRule[] = [
-  { re: new RegExp(String.raw`\bmy\s+name\s+is\s+(${WORD}(?:\s+${WORD})?)`, "giud"), capital: false },
-  { re: new RegExp(String.raw`\bmera\s+naam\s+(${WORD}(?:\s+${WORD})?)`, "giud"), capital: false },
-  { re: new RegExp(String.raw`\bmy\s+(?:${[...RELATION_WORDS].join("|")})(?:'s)?\s+(${WORD}(?:\s+${WORD})?)`, "giud"), capital: false },
-  { re: new RegExp(String.raw`(?<![\p{L}\p{N}_])(${WORD})\s+(?:ko|ke|ki|se|ka)\b`, "giud"), capital: false },
-  { re: new RegExp(String.raw`\b(?:i\s+am|i'm|im|this\s+is|it's|call\s+me)\s+(${WORD}(?:\s+${WORD})?)`, "giud"), capital: true },
-  { re: new RegExp(String.raw`\b(?:to|for|pay|paid|tell|ask|told|asked|from|with|and|owe|owes|thank)\s+(${WORD}(?:\s+${WORD})?)`, "giud"), capital: true },
-  { re: new RegExp(String.raw`(?<![\p{L}\p{N}_])(${WORD})'s\b`, "giud"), capital: true },
-];
 
 const isCapital = (w: string) => /^\p{Lu}/u.test(w);
 
@@ -200,19 +193,6 @@ export function transferRecipientSpans(raw: string): Span[] {
   return out.sort((a, b) => a[0] - b[0]);
 }
 
-function positionSpans(raw: string): Span[] {
-  const out: Span[] = [];
-  for (const { re, capital } of RULES) {
-    for (const m of raw.matchAll(re)) {
-      const g = m.indices?.[1];
-      if (!g) continue;
-      const span = nameWords(m[1]!, g[0], capital);
-      if (span) out.push(span);
-    }
-  }
-  return out;
-}
-
 /** Adjacent tagger `contact` tokens joined into one span; tokens that are never names dropped. */
 function taggerSpans(raw: string, tokens: readonly { start: number; end: number; tag: string }[]): Span[] {
   const out: [number, number][] = [];
@@ -251,8 +231,8 @@ export function replyNameSpan(raw: string): Span | null {
   return [g[0], g[1]];
 }
 
-/** Every name span in the user's text. Known names come first, so they win over a shorter rule match. */
+/** Every name span in the user's text: known names, TaggerV2 contact spans, and explicit recipient replies (no regex position guessing). */
 export function findNameSpans(raw: string, src: NameSources): Span[] {
   const reply = src.reply ? replyNameSpan(raw) : null;
-  return [...knownNameSpans(raw, src.knownNames ?? []), ...taggerSpans(raw, src.taggerTokens ?? []), ...positionSpans(raw), ...transferRecipientSpans(raw), ...(reply ? [reply] : [])];
+  return [...knownNameSpans(raw, src.knownNames ?? []), ...taggerSpans(raw, src.taggerTokens ?? []), ...(reply ? [reply] : [])];
 }

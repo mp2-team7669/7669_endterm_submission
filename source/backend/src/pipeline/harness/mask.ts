@@ -29,6 +29,9 @@
  */
 import type { Entity } from "../intent/normalise";
 import { normalise } from "../intent/normalise";
+import { phraseExposure } from "../intent/likelyPhrase";
+import { hiddenRuns } from "../intent/phraseViews";
+import { joinedHex } from "./joinedHex";
 import { scrubSecrets } from "../intent/secrets";
 import { TOKEN_LISTS, SEPOLIA } from "../../chain/config";
 import swapConfig from "../../swap/sepolia.json";
@@ -71,7 +74,7 @@ const ADDR_RE = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
 const ENS_RE = /(?<![\w.-])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.eth(?![\w-])/gi;
 const UNIT_PREFIX: Record<string, string> = { $: "USD", "₹": "INR", "€": "EUR", "£": "GBP" };
 
-export type LeakKind = "tx_hash" | "address" | "hex_fragment" | "hex_run" | "ens" | "secret" | "name" | "slot_value" | "ref_value";
+export type LeakKind = "tx_hash" | "address" | "hex_fragment" | "hex_run" | "ens" | "secret" | "name" | "slot_value" | "ref_value" | "onion";
 
 /** toLlm() found something it could not mask. Nothing was sent. */
 export class MaskingRefused extends Error {
@@ -126,16 +129,20 @@ export function toLlm(value: JsonValue, ctx: MaskContext, spans?: MaskSpans): Ma
 export function fixedText(text: string, ctx: MaskContext): MaskedText {
   // Our own words: a contact called "Will" is not looked for here, so "you will" stays and is not refused.
   const out = maskString(text, ctx, { entities: [] }, true);
-  const leaks = scanLeftovers(out);
+  const leaks = scanLeftovers(out, undefined, [], { ownText: true });
   if (leaks.length) throw new MaskingRefused(leaks);
   if (out !== text) throw new MaskingRefused(["slot_value"]);
   return out as MaskedText;
 }
 
-/** Joins masked parts. The parts were checked one by one; the join is checked again. */
+/**
+ * Joins masked parts. The parts were checked one by one; the join is checked again for values. Not for part of a
+ * phrase: the parts include our own prompts (rules that name "recovery" and "seed"), each user part had that check
+ * when it was masked, and the sidecar checks every user message whole.
+ */
 export function joinMasked(parts: readonly MaskedText[], ctx: MaskContext, sep = "\n"): MaskedText {
   const out = parts.join(sep);
-  const leaks = scanLeftovers(out, ctx.vault);
+  const leaks = scanLeftovers(out, ctx.vault, [], { ownText: true });
   if (leaks.length) throw new MaskingRefused(leaks);
   return out as MaskedText;
 }
@@ -162,8 +169,11 @@ interface Claim {
 
 /** Spec §2 rule 2: these are claimed before anything else, and nothing may cut into them. */
 const RANK = {
+  onion: -0.5,
   urlPath: 0,
   secret: 0,
+  hidden: 0.5,
+  joinedHex: 0.75,
   tx: 1,
   addr: 2,
   hex: 3,
@@ -195,7 +205,19 @@ const SECRET_RE = /(?:gsk_|sk-|AIza|xoxb-)[A-Za-z0-9_-]{10,}/g;
 const URL_RE = /https?:\/\/[^\s<>"']+/gi;
 /** ENS and the look-alike name services the outbound check also flags. */
 const NAME_SERVICE_RE = /(?<![\w.-])[a-z0-9_-]{2,}(?:\.[a-z0-9_-]+)*\.(?:eth|bnb|sol|arb|base|op|matic|crypto|xyz)(?![\w-])/gi;
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Starts only at the start of a word: unanchored, a long run with no "@" was scanned again from every letter
+// (quadratic: 100k letters took 6 s; goal 261201-seed-onion-guard).
+const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+/**
+ * An onion address (goal 261201-seed-onion-guard): any host ending in `.onion` (subdomains, any length), or defanged
+ * `[.]onion` / `(.)onion`, or "<host> dot onion" when the host is 16+ base32 letters (so "the dot onion site" is
+ * not an address); with an optional scheme, port and path. Bounded quantifiers only.
+ */
+const ONION_LABEL = "[a-z0-9-]{1,63}";
+export const ONION_RE = new RegExp(
+  String.raw`(?<![a-z0-9.\-])(?:https?:\/\/)?(?:${ONION_LABEL}\.){0,8}(?:${ONION_LABEL}(?:\.|\[\.\]|\(\.\))onion|[a-z2-7]{16,63}\s{1,3}dot\s{1,3}onion)(?![a-z0-9\-])(?::\d{1,5})?(?:[/?#][^\s<>"']{0,2048})?`,
+  "gi",
+);
 const HANDLE_RE = /(?<![A-Za-z0-9_])@[A-Za-z0-9_.]{3,}/g;
 const PHONE_RE = /(?:\+\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s])\d{3}[-.\s]\d{4}(?!\d)|(?<![A-Za-z0-9_.])\d{8,15}(?![A-Za-z0-9_])/g;
 const ACCT_RE = /\b(?:account|acct|wallet)\s*#?\s*\d+\b/gi;
@@ -251,6 +273,13 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     else if (n === 40) claim(m.index, end, RANK.addr, () => addressRef(value, ctx));
     else claim(m.index, end, RANK.hex, () => refOrSlot(value, "HEX", vault)); // a short or split address ("0x5290"), a hex amount ("0x10")
   }
+  // hex split by separators ("5290.8400.…", B-18) is one value; it outranks the pieces PREFIXED / BARE_HEX_RE claim
+  for (const j of joinedHex(raw)) {
+    const value = `0x${j.hex}`;
+    if (j.hex.length === 64) claim(j.start, j.end, RANK.joinedHex, () => refOrSlot(value, "TX", vault));
+    else if (j.hex.length === 40) claim(j.start, j.end, RANK.joinedHex, () => addressRef(value, ctx));
+    else claim(j.start, j.end, RANK.joinedHex, () => refOrSlot(value, "HEX", vault));
+  }
   for (const m of raw.matchAll(BARE_HEX_RE)) {
     const value = m[0].replace(ZW_RE, "");
     if (!/[a-f]/i.test(value)) continue; // all digits: a number, left to the amount passes
@@ -258,13 +287,26 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
   }
   // Amounts are found outside the hex just claimed, so "0.00100x…41C5" splits into the amount "0.0010" and the
   // address (spec intent-mask §6). Blanking keeps offsets; the output is still one rewrite of `raw`.
-  const outside = blankSpans(raw, claims.filter((c) => c.rank === RANK.tx || c.rank === RANK.addr || c.rank === RANK.hex));
+  const outside = blankSpans(raw, claims.filter((c) => c.rank === RANK.joinedHex || c.rank === RANK.tx || c.rank === RANK.addr || c.rank === RANK.hex));
+
+  // An onion address is masked whole, in any text (tool output and web results too): the host is a random string
+  // that can identify a person or service. The ".onion" stays readable (goal 261201-seed-onion-guard).
+  for (const m of raw.matchAll(ONION_RE)) {
+    const value = m[0].replace(URL_TRAIL, "");
+    claim(m.index, m.index + value.length, RANK.onion, () => `${vault.refFor(value, "URL")}.onion`);
+  }
+  // A run of letters longer than any word (glued, padded, letters inserted) may be a phrase no detector can read: it
+  // is hidden, in any text (goal 261201-phrase-window). When the detectors do read a phrase in the text, nothing is
+  // hidden (hiding half of it would let the rest through): the last scan refuses the whole text.
+  const hidden = hiddenRuns(raw);
+  if (hidden.length && !scrubSecrets(raw).found.includes("mnemonic") && phraseExposure(raw).level !== "block") {
+    for (const r of hidden) claim(r.start, r.end, RANK.hidden, () => vault.refFor(raw.slice(r.start, r.end), "SECRET"));
+  }
 
   if (user) {
     // DECISION(url-host): scheme and host stay visible ("is uniswap.org legit?"); path, query and fragment are masked.
     for (const m of raw.matchAll(URL_RE)) {
       const url = m[0].replace(URL_TRAIL, "");
-      if (/\.onion(?:[:/?#]|$)/i.test(url)) continue;
       const hostEnd = m.index + (/^https?:\/\/[^/?#]*/i.exec(url)?.[0].length ?? url.length);
       const rest = raw.slice(hostEnd, m.index + url.length);
       if (rest.replace(/^\//, "")) claim(hostEnd, m.index + url.length, RANK.urlPath, () => `/${vault.refFor(rest, "URL")}`);
@@ -331,9 +373,17 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     const { start: s, end: e } = ent;
     if (s < 0 || e > raw.length || s >= e) continue;
     const text = raw.slice(s, e);
-    if ((ent.type === "AMT" || ent.type === "TIME" || ent.type === "TOKEN") && !standsAlone(outside, s, e)) continue;
+    if ((ent.type === "AMT" || ent.type === "TIME") && !standsAlone(outside, s, e)) continue;
+    if (ent.type === "TOKEN" && !onSlotEdges(outside, s, e)) continue;
     const rep = maskEntity(ent.type, text, ctx);
     if (rep !== null) claim(s, e, RANK.entity, () => rep);
+  }
+  for (const t of user?.taggerTokens ?? []) {
+    if (t.tag !== "tok_src" && t.tag !== "tok_dst") continue;
+    if (t.start < 0 || t.end > raw.length || t.start >= t.end) continue;
+    if (!onSlotEdges(outside, t.start, t.end)) continue;
+    const text = raw.slice(t.start, t.end);
+    claim(t.start, t.end, RANK.entity, () => refOrSlot(text, "TOKEN", vault));
   }
 
   // any other number in the user's words is treated as an amount
@@ -343,17 +393,28 @@ function maskString(raw: string, ctx: MaskContext, spans?: MaskSpans, own = fals
     }
   }
 
-  // settle overlaps: lower rank first, then earlier, then longer; a claim touching an accepted one is dropped
+  // settle overlaps: lower rank first, then earlier, then longer; a claim touching an accepted one is dropped.
+  // Taken characters are marked, so each claim checks only its own span (comparing it with every accepted claim
+  // was quadratic in long text; goal 261201-seed-onion-guard).
+  const taken = new Uint8Array(raw.length);
   const accepted: Claim[] = [];
   for (const c of claims.sort((a, b) => a.rank - b.rank || a.start - b.start || b.end - a.end)) {
-    if (accepted.every((a) => c.end <= a.start || c.start >= a.end)) accepted.push(c);
+    if (taken.subarray(c.start, c.end).includes(1)) continue;
+    taken.fill(1, c.start, c.end);
+    accepted.push(c);
   }
   // refs are made in reading order, so <AMT_1> is the first amount in the text
   accepted.sort((a, b) => a.start - b.start);
   const texts = accepted.map((c) => c.rep());
-  let out = raw;
-  for (let i = accepted.length - 1; i >= 0; i--) out = out.slice(0, accepted[i]!.start) + texts[i] + out.slice(accepted[i]!.end);
-  return out;
+  // one rewrite, in one pass (rebuilding the whole string once per claim was quadratic too)
+  const parts: string[] = [];
+  let pos = 0;
+  accepted.forEach((c, i) => {
+    parts.push(raw.slice(pos, c.start), texts[i]!);
+    pos = c.end;
+  });
+  parts.push(raw.slice(pos));
+  return parts.join("");
 }
 
 function maskEntity(type: Entity["type"], text: string, ctx: MaskContext): string | null {
@@ -372,7 +433,7 @@ function maskEntity(type: Entity["type"], text: string, ctx: MaskContext): strin
       // Keep times and dates visible (and claim the span so NUMBER_RE won't mask digits inside them as AMT).
       return text;
     case "TOKEN":
-      return VERIFIED_TOKENS.has(text.toUpperCase()) ? null : refOrSlot(text, "TOKEN", vault);
+      return refOrSlot(text, "TOKEN", vault);
     case "AMT":
       return amountRef(text, vault);
     case "URL":
@@ -420,7 +481,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * sidecar's own last check (the brand is lost across the bridge). Returns kinds only, never values.
  * `names`: names that must not appear as whole words (the user's own text only; see toLlm).
  */
-export function scanLeftovers(text: string, vault?: EntityVault, names: readonly string[] = []): LeakKind[] {
+export function scanLeftovers(text: string, vault?: EntityVault, names: readonly string[] = [], opts: { ownText?: boolean } = {}): LeakKind[] {
   const kinds = new Set<LeakKind>();
   // zero-width characters cannot hide a value: they are removed before every check
   const flat = text.replace(ZW_RE, "");
@@ -430,11 +491,17 @@ export function scanLeftovers(text: string, vault?: EntityVault, names: readonly
   // parts of a value: checked on what is left once whole addresses and hashes are taken out
   const rest = bare.replace(new RegExp(TXHASH_RE.source, "g"), " ").replace(new RegExp(ADDR_RE.source, "g"), " ");
   if (/0x[0-9a-f]{8,}/i.test(rest)) kinds.add("hex_fragment");
-  if ([...rest.matchAll(/[0-9a-f]{20,}/gi)].some((m) => /[a-f]/i.test(m[0]))) kinds.add("hex_run");
+  if ([...rest.matchAll(/[0-9a-f]{20,}/gi)].some((m) => /[a-f]/i.test(m[0])) || joinedHex(rest).length) kinds.add("hex_run");
   if (new RegExp(ENS_RE.source, "i").test(bare)) kinds.add("ens");
+  if (new RegExp(ONION_RE.source, "i").test(bare)) kinds.add("onion");
   // Refs are built from BIP-39 words ("slot", "amount", "token", "time"), so a run of them looks like a
   // recovery phrase. Each ref counts as one non-BIP-39 word instead; a real phrase can hold at most one.
   if (scrubSecrets(bare).found.length) kinds.add("secret");
+  // Part of a phrase, or one in disguise (goal 261201-seed-onion-guard). Not in our own prompt text: its rules name
+  // the cue words ("recovery", "seed") next to list words, as the outbound scan's "system" scope already allows.
+  if (!opts.ownText && phraseExposure(bare).level === "block") kinds.add("secret");
+  // A run toLlm hides (goal 261201-phrase-window), still in the clear.
+  if (!opts.ownText && hiddenRuns(bare).length) kinds.add("secret");
   for (const n of names) if (n.trim().length >= 2 && wordRe(n.trim(), "iu").test(bare)) kinds.add("name");
 
   if (vault) {

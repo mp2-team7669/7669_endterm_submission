@@ -19,7 +19,9 @@
  *   extended_key  BIP-32 xprv/xpub (and t/y/z/u/v, Y/Z/U/V variants): 111 base58 characters
  *   keystore      a JSON keystore: has both "crypto" and "ciphertext" keys
  */
+import { sha256 } from "viem";
 import bip39 from "../../../assets/config/bip39_english.json";
+import { phraseViews } from "./phraseViews";
 
 export type SecretKind = "mnemonic" | "private_key" | "extended_key" | "keystore";
 
@@ -40,7 +42,23 @@ export interface ScrubResult {
 /** The BIP-39 English list, in order (a word's index is its 11-bit value). */
 export const BIP39_WORDS: readonly string[] = bip39.words;
 const BIP39 = new Set<string>(BIP39_WORDS);
+const INDEX = new Map(BIP39_WORDS.map((w, i) => [w, i]));
 export const MIN_MNEMONIC_WORDS = 12;
+
+/**
+ * Whether 12, 15, 18, 21 or 24 list words pass the BIP-39 checksum (the last 1/33 of their bits are the first bits
+ * of SHA-256 of the rest). Every real phrase does; random list words do 1 time in 16 (12 words) to 256 (24).
+ */
+export function checksumOk(words: readonly string[]): boolean {
+  const n = words.length;
+  if (n < 12 || n > 24 || n % 3 || !words.every((w) => INDEX.has(w))) return false;
+  const bits = words.map((w) => INDEX.get(w)!.toString(2).padStart(11, "0")).join("");
+  const sum = (n * 11) / 33;
+  const entropy = new Uint8Array((n * 11 - sum) / 8);
+  for (let i = 0; i < entropy.length; i++) entropy[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  const first = sha256(entropy, "bytes")[0]!;
+  return first >> (8 - sum) === parseInt(bits.slice(n * 11 - sum), 2);
+}
 const CONTEXT_WINDOW = 4;
 
 interface Hit {
@@ -74,6 +92,9 @@ export interface PhraseWord {
 
 /** The plain a-z letters a character reads as ("" when it reads as none). */
 function lettersOf(ch: string): string {
+  // ASCII reads as itself (NFKD leaves it alone, no look-alike is ASCII): the common case, without the Unicode work
+  const code = ch.charCodeAt(0);
+  if (code < 128) return (code | 32) >= 97 && (code | 32) <= 122 ? String.fromCharCode(code | 32) : "";
   const lower = ch.toLowerCase();
   if (LOOK_ALIKE[lower]) return LOOK_ALIKE[lower];
   const plain = ch.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -87,7 +108,22 @@ function lettersOf(ch: string): string {
  * a letter ("winn3r", "4bandon"), except in hex values; without, digits break words
  * ("abandon1ability" is two words).
  */
-export function readWords(raw: string, digits = false): PhraseWord[] {
+export function readWords(raw: string, digits = false): readonly PhraseWord[] {
+  // The detectors read the same message several times (both readings, every view, scrubSecrets and phraseExposure on
+  // the same text): the last few readings are kept. Callers never change the returned words.
+  const key = (digits ? "1" : "0") + raw;
+  const hit = READ_CACHE.get(key);
+  if (hit) return hit;
+  const words = readWordsUncached(raw, digits);
+  READ_CACHE.set(key, words);
+  if (READ_CACHE.size > READ_CACHE_SIZE) READ_CACHE.delete(READ_CACHE.keys().next().value!);
+  return words;
+}
+
+const READ_CACHE = new Map<string, readonly PhraseWord[]>();
+const READ_CACHE_SIZE = 8;
+
+function readWordsUncached(raw: string, digits: boolean): PhraseWord[] {
   // characters with their raw spans: a letter (its plain letters), a digit that may be a letter, an
   // invisible one, or a break
   type Ch = { kind: "letter" | "digit" | "skip" | "break"; out: string; start: number; end: number };
@@ -287,6 +323,12 @@ export function scrubSecrets(raw: string): ScrubResult {
   const hits = [...findKeystores(raw), ...findExtendedKeys(raw), ...findMnemonics(raw), ...findPrivateKeys(raw)].sort(
     (a, b) => a.start - b.start || b.end - a.end,
   );
+  // A phrase in disguise (junk letters, odd spacing; phraseViews.ts) has no exact span in the raw text: the whole
+  // message is the secret (goal 261201-seed-onion-guard).
+  if (!hits.some((h) => h.kind === "mnemonic") && phraseViews(raw).slice(1).some((v) => findMnemonics(v).length > 0)) {
+    hits.push({ start: 0, end: raw.length, kind: "mnemonic" });
+    hits.sort((a, b) => a.start - b.start || b.end - a.end);
+  }
 
   // A hit inside a larger one belongs to it (the 64-hex fields inside a keystore are not
   // separate private keys). Partly overlapping hits merge into one span.

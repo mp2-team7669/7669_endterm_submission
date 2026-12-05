@@ -37,6 +37,8 @@ export const HarnessMessage = z.strictObject({
   ctx: HarnessContext.optional(),
   /** Active on-device local model id when local mode is selected in the UI. */
   localModel: z.string().min(1).max(128).optional(),
+  /** An attached invoice, taken from Rust by handle (spec document-attachments §2.1); the harness re-validates it. */
+  document: z.strictObject({ docKey: z.string().regex(/^[0-9a-f]{64}$/), extraction: z.unknown() }).optional(),
 });
 export type HarnessMessage = z.infer<typeof HarnessMessage>;
 
@@ -273,6 +275,17 @@ export const ReviewCard = z
     estimatedFee: z.string().nullable(),
     maxTotal: z.string().nullable(),
     warnings: z.array(Issue),
+    /** A payment drafted from an attached invoice (spec document-attachments §7.6): the source line and its crop. */
+    document: z.strictObject({ docId: z.string(), label: z.string(), crop: z.string().nullable() }).optional(),
+    /** A batch (several payments in one transaction from the Agent Account): the payer and each payment; `recipient` is null. */
+    batch: z
+      .strictObject({
+        from: z.string(),
+        /** The account's first batch: signing it also delegates the account (EIP-7702). */
+        upgrade: z.boolean(),
+        payments: z.array(z.strictObject({ name: z.string().nullable(), address: z.string(), amount: z.string() })).min(2),
+      })
+      .optional(),
   })
   .refine((c) => (c.action === "send" ? c.button === "Sign and send" : c.button === "Sign and swap"), "button must match the action");
 export type ReviewCard = z.infer<typeof ReviewCard>;
@@ -281,8 +294,13 @@ export type ReviewCard = z.infer<typeof ReviewCard>;
 
 /** The prepared draft (orchestrator/draft.ts). Built by the sidecar; checked against the proposal before it gets here. */
 const DraftValue = z.custom<AgentDraft>(
-  (v) => typeof v === "object" && v !== null && ((v as { kind?: unknown }).kind === "send" || (v as { kind?: unknown }).kind === "swap"),
-  "expected a prepared send or swap draft",
+  (v) =>
+    typeof v === "object" &&
+    v !== null &&
+    ((v as { kind?: unknown }).kind === "send" ||
+      (v as { kind?: unknown }).kind === "swap" ||
+      (v as { kind?: unknown }).kind === "batch"),
+  "expected a prepared send, swap, or batch draft",
 );
 
 const common = {
@@ -295,6 +313,18 @@ const common = {
   audit: HarnessAudit,
 };
 
+/** An unsigned native-ETH payment request on Sepolia (kind "payment_link"). */
+export const PaymentLinkRequest = z.strictObject({
+  recipient: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  accountName: z.string(),
+  /** Exact decimal ETH as the user typed it: above 0, at most 9 decimals. */
+  amount: z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d{1,9})?$/),
+  chainId: z.literal(11155111),
+  network: z.literal("Sepolia"),
+  asset: z.literal("ETH"),
+});
+export type PaymentLinkRequest = z.infer<typeof PaymentLinkRequest>;
+
 export const SchedulePrefillSchema = z.strictObject({
   recipient: ReviewRecipient.nullable(),
   amount: z.string().nullable(),
@@ -303,7 +333,19 @@ export const SchedulePrefillSchema = z.strictObject({
   startLocal: z.string().nullable(),
   timezone: z.string().nullable(),
   maxPayments: z.number().int().positive().nullable().optional(),
+  label: z.string().max(80).nullable().optional(),
 });
+
+export const TxFormPrefillSchema = z.strictObject({
+  op: z.enum(["send", "swap"]),
+  recipient: ReviewRecipient.nullable().optional(),
+  amount: z.string().nullable(),
+  token: z.string().nullable().optional(),
+  fromToken: z.string().nullable().optional(),
+  toToken: z.string().nullable().optional(),
+  slippageBps: z.number().int().positive().nullable().optional(),
+});
+export type TxFormPrefill = z.infer<typeof TxFormPrefillSchema>;
 
 export const HarnessResponse = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -320,10 +362,19 @@ export const HarnessResponse = z.discriminatedUnion("kind", [
     /** Slot names still missing (the question asks for all of them at once). */
     missing: z.array(z.string()),
     /** When ambiguous or actionable: the choices offered. `prompt` overrides `label` when clicked. */
-    options: z.array(z.strictObject({ intent: Leaf, label: z.string(), prompt: z.string().optional() })).max(4),
+    options: z.array(z.strictObject({ intent: Leaf, prompt: z.string() })).max(4),
   }),
   z.strictObject({ ...common, kind: z.literal("blocked") }),
-  z.strictObject({ ...common, kind: z.literal("draft"), draft: DraftValue, review: ReviewCard }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("draft"),
+    draft: DraftValue,
+    review: ReviewCard,
+    /** The invoice this payment comes from: Rust binds send.prepare / send.sign to its payee by `docKey` (§2.2.10). */
+    documentRef: z.strictObject({ docId: z.string(), docKey: z.string() }).optional(),
+  }),
+  /** An invoice was attached (spec document-attachments §9): the chat shows its card; nothing was drafted. */
+  z.strictObject({ ...common, kind: z.literal("document"), docId: z.string() }),
   z.strictObject({
     ...common,
     kind: z.literal("batch_draft"),
@@ -351,11 +402,30 @@ export const HarnessResponse = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     ...common,
+    kind: z.literal("payment_link"),
+    /**
+     * A payment request built by code from the active account and the amount the user typed (never
+     * by the model). Not signed yet: the user signs it with their PIN and Rust builds the link
+     * (payment_request.rs). `text` never carries the address; the card shows it.
+     */
+    request: PaymentLinkRequest,
+  }),
+  z.strictObject({
+    ...common,
     kind: z.literal("schedule_form"),
     /** Values the user typed, for the schedule form. Limits, fee cap, expiry and PIN are always the user's to set there. */
     prefill: SchedulePrefillSchema,
     /** False until the chat schedule form exists (PLACEHOLDER(schedule-form)). */
     formAvailable: z.boolean(),
+    /** The invoice this schedule pays: create_schedule carries it so Rust checks the payee (§2.2.10). */
+    documentRef: z.strictObject({ docId: z.string(), docKey: z.string() }).optional(),
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("tx_form"),
+    /** Partial send/swap details extracted so far; missing fields are null so the user can fill the card or reply in chat. */
+    prefill: TxFormPrefillSchema,
+    missing: z.array(z.string()),
   }),
   z.strictObject({
     ...common,
@@ -448,6 +518,8 @@ export const LlmResponse = z.discriminatedUnion("ok", [
       retryable: z.boolean(),
       status: z.number().int().optional(),
       message: z.string().max(300),
+      /** NEAR AI failed in a way OpenRouter could answer instead (a key is set). Only set when the request asked to be asked first (`askBeforeFallback`). */
+      fallbackAvailable: z.boolean().optional(),
     }),
     latencyMs: z.number().nonnegative(),
   }),
@@ -491,5 +563,12 @@ export const LlmRequestWire = z.strictObject({
   maxTokens: z.number().int().min(1).optional(),
   freshCircuit: z.boolean().optional(),
   localModel: z.string().optional(),
+  /**
+   * Which cloud provider answers. "near" (default): NEAR AI; "openrouter": OpenRouter, chosen by the user;
+   * "openrouter_fallback": OpenRouter after NEAR AI failed and the user confirmed (the reply says so).
+   */
+  provider: z.enum(["near", "openrouter", "openrouter_fallback"]).optional(),
+  /** With provider "near": when NEAR AI fails, return the error with `fallbackAvailable` instead of switching to OpenRouter by itself. */
+  askBeforeFallback: z.boolean().optional(),
 });
 export type LlmRequestWire = z.infer<typeof LlmRequestWire>;

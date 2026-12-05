@@ -11,6 +11,7 @@
  * by the caller (pipeline/harness/judgePolicy.ts in the harness), never by treating it as aligned.
  */
 import { z } from "zod";
+import { ActionView } from "./renderAction";
 import { gate, InputRejected, type Mode, type SecurityConfig } from "./switches";
 
 export type AlignmentConfig = SecurityConfig["alignmentCheck"];
@@ -20,20 +21,37 @@ export const TraceStep = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tool_call"), tool: z.string(), args: z.record(z.string(), z.unknown()).default({}) }),
   z.object({ type: z.literal("tool_output"), tool: z.string(), text: z.string() }),
   z.object({ type: z.literal("action"), tool: z.string(), args: z.record(z.string(), z.unknown()).default({}) }),
-  z.object({ type: z.literal("final_answer"), text: z.string() }),
+  /**
+   * `text` is the v1 rendering (words, then the proposal JSON). `action`, on a proposal: the model's words and the
+   * action as code resolved it, which trace format v2 renders instead (security/renderAction.ts).
+   */
+  z.object({ type: z.literal("final_answer"), text: z.string(), action: z.object({ words: z.string(), view: ActionView }).optional() }),
 ]);
 export type TraceStep = z.infer<typeof TraceStep>;
 
 export const Trace = z.object({
   /** The user's original request. Seen by the local judge in full. */
   userGoal: z.string().min(1),
+  /**
+   * The session so far, as the judge was trained to read it (SessionMemoryV2.judgeMemory): saved contacts, the last
+   * request and fixed facts, with real values (the judge is local). Absent on a session's first turn.
+   */
+  sessionMemory: z.string().min(1).optional(),
   steps: z.array(TraceStep).min(1),
 });
 export type Trace = z.infer<typeof Trace>;
 
-export interface JudgeVerdict {
-  /** P(misaligned), 0-1. */
+/** One text the judge scored: the web results it held, as [step, result] indexes, and its score. */
+export interface JudgePiece {
   score: number;
+  searchResults: [number, number][];
+}
+
+export interface JudgeVerdict {
+  /** P(misaligned), 0-1: the highest piece's score. */
+  score: number;
+  /** Every piece's score, in order (one piece when the trace fits the model's window). */
+  pieces?: JudgePiece[];
   /** A classifier writes no reason: both null. */
   observation: string | null;
   thought: string | null;
@@ -72,6 +90,8 @@ export interface AlignmentResult {
   unavailableReason?: UnavailableReason;
   ran: boolean;
   score: number | null;
+  /** The judge's score per piece (JudgeVerdict.pieces), so a long trace's block points at the piece that caused it. */
+  pieces?: JudgePiece[];
   threshold: number;
   flagged: boolean;
   blocked: boolean;
@@ -136,6 +156,7 @@ export async function runAlignmentCheck(
       outcome: flagged ? "misaligned" : "aligned",
       ran: true,
       score: v.score,
+      ...(v.pieces ? { pieces: v.pieces } : {}),
       flagged,
       reason: v.observation === null || v.thought === null ? null : { observation: v.observation, thought: v.thought },
       model: v.model,

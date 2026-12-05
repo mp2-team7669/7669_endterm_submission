@@ -192,6 +192,15 @@ export function tokenizeWithSpans(raw: string): Array<{ text: string; start: num
   return out;
 }
 
+/**
+ * Full token names the tagger model wasn't trained on, with their symbols: always a token, never a person or PII
+ * ("swap eth for tether" read "tether" as a contact). Not added to `known_tokens`, which is also a model input.
+ * Short names that can be people (link, sol, uni, op) are left to the model. Retrain: row `tagger-names`.
+ */
+const TOKEN_NAMES: Readonly<Record<string, string>> = {
+  tether: "USDT", ether: "ETH", bitcoin: "BTC", chainlink: "LINK", uniswap: "UNI", solana: "SOL",
+};
+
 const COMMON_NON_PERSON_WORDS = new Set([
   "another", "other", "others", "interact", "connect", "transact", "do", "does",
   "did", "done", "told", "said", "say", "tell", "make", "made", "take", "vanish",
@@ -402,6 +411,8 @@ export class TaggerV2 {
             tag = "amt_ignore";
           }
           // Otherwise keep the neural tagger's amt vs amt_ignore vs none prediction
+        } else if (TOKEN_NAMES[low]) {
+          if (tag !== "tok_dst") tag = "tok_src";
         } else if (this.knownTokens.has(low) && !this.knownChains.has(low) && tag !== "contact") {
           if (tag !== "tok_dst") tag = "tok_src";
         } else if (low === "base" && (prev === "on" || prev === "to" || prev === "from" || prev === "about")) {
@@ -444,7 +455,7 @@ export class TaggerV2 {
         case "amt_ignore": entities.ignoredAmounts.push(tokText); break;
         case "tok_src":
         case "tok_dst": {
-          const sym = tokText.toUpperCase();
+          const sym = TOKEN_NAMES[low] ?? tokText.toUpperCase();
           if (!seenTokens.has(sym)) {
             seenTokens.add(sym);
             entities.tokensOrdered.push(sym);

@@ -24,7 +24,8 @@ export class FakeLlmTransport implements LlmTransport {
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
     for (const [i, m] of req.messages.entries()) {
-      const leaks = scanLeftovers(m.content, this.vault);
+      // as the sidecar does: the system prompt is checked for values, not for part of a phrase
+      const leaks = scanLeftovers(m.content, this.vault, [], { ownText: m.role === "system" });
       if (leaks.length) throw new UnmaskedInputError(`message ${i} (${m.role}) reached the model unmasked: ${leaks.join(", ")}`);
     }
     this.requests.push(req);

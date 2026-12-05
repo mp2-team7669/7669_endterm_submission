@@ -20,9 +20,15 @@ export const LEAF_INTENTS = [
   "app_help", "manage_app_settings",
   "out_of_scope",
   "create_contact", "view_contact",
+  "create_payment_link",
 ] as const;
 /** The v2 classifier's contact intents: the previous classifier never predicts them. */
 export const V2_ONLY_INTENTS = ["create_contact", "view_contact"] as const;
+/**
+ * Intents no classifier predicts: only a planner op names them (`payment_link`, paymentLinks.ts). The
+ * trained heads, their labels and the routing are unchanged; this is the audit label of the op.
+ */
+export const PLANNER_ONLY_INTENTS = ["create_payment_link"] as const;
 export const PARENT_INTENTS = [
   "A_wallet", "B_transactions", "C_scheduled", "D_permissions", "E_information", "F_security", "G_dialogue", "H_app", "fallback",
   "I_contact",

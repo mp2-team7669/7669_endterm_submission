@@ -46,7 +46,13 @@ export const PREF_LABELS_SPLIT = [
  * to offer a confirm card (safetyLoosen).
  */
 export const PREF_LABELS_SAFETY = [...PREF_LABELS_SPLIT.slice(0, -1), "safety_loosen", "none"] as const;
-export type PrefLabel = (typeof PREF_LABELS)[number] | (typeof PREF_LABELS_SPLIT)[number] | (typeof PREF_LABELS_SAFETY)[number];
+/**
+ * The chat-intent model (config/chat_svm.json, 2026-11-30): a separate file in the same format, so the
+ * shipped preference labels are untouched. It only says what kind of message this is; code reads values.
+ */
+export const CHAT_LABELS = ["pnl", "price_alert", "conditional_trade", "none"] as const;
+export type ChatLabel = (typeof CHAT_LABELS)[number];
+export type PrefLabel = (typeof PREF_LABELS)[number] | (typeof PREF_LABELS_SPLIT)[number] | (typeof PREF_LABELS_SAFETY)[number] | ChatLabel;
 
 /** Labels about contacts: never a preference. */
 export const isContactLabel = (l: string): boolean => l === "contact" || l === "contact_add" || l === "contact_change";
@@ -55,6 +61,15 @@ export const isContactLabel = (l: string): boolean => l === "contact" || l === "
 export interface ContactSignal {
   /** `add` for `contact` (today's model) and `contact_add`; `change` for `contact_change`. */
   kind: "add" | "change";
+  margin: number;
+}
+
+/** Chosen on 120 blind held-out prompts (2026-11-30): P&L routed 34/34 correct, 34/35 found; 0/685 real prompts routed. */
+export const CHAT_INTENT_MARGIN = 0.2;
+
+/** What the chat-intent model says a message is, with its margin; null when it isn't classified. */
+export interface ChatIntent {
+  label: ChatLabel;
   margin: number;
 }
 
@@ -116,7 +131,7 @@ export interface PreferencePrediction {
 export class PrefModel {
   private constructor(
     private readonly lexical: LexicalModel,
-    /** PREF_LABELS, PREF_LABELS_SPLIT or PREF_LABELS_SAFETY, as the file says. */
+    /** PREF_LABELS, PREF_LABELS_SPLIT, PREF_LABELS_SAFETY or CHAT_LABELS, as the file says. */
     readonly labels: readonly PrefLabel[],
     readonly version: string,
     readonly threshold: number,
@@ -126,14 +141,14 @@ export class PrefModel {
   /** Checks a parsed pref_svm.json; throws if it does not match what this code scores. */
   static fromFile(raw: unknown): PrefModel {
     const f = PrefModelFile.parse(raw);
-    const labels = [PREF_LABELS, PREF_LABELS_SPLIT, PREF_LABELS_SAFETY].find((set) => JSON.stringify(f.lexical.labels) === JSON.stringify(set));
-    if (!labels) throw new Error("pref_svm.json: labels differ from PREF_LABELS, PREF_LABELS_SPLIT and PREF_LABELS_SAFETY");
+    const labels = [PREF_LABELS, PREF_LABELS_SPLIT, PREF_LABELS_SAFETY, CHAT_LABELS].find((set) => JSON.stringify(f.lexical.labels) === JSON.stringify(set));
+    if (!labels) throw new Error("pref_svm.json: labels differ from PREF_LABELS, PREF_LABELS_SPLIT, PREF_LABELS_SAFETY and CHAT_LABELS");
     if (JSON.stringify(f.patterns) !== JSON.stringify(PREF_NORMALISERS)) throw new Error("pref_svm.json: normalisers differ from the ones in code");
     return new PrefModel(new LexicalModel(f.lexical), labels, f.model_version, f.threshold, f.min_margin);
   }
 
-  static async load(assets: AssetSource): Promise<PrefModel> {
-    return PrefModel.fromFile(await assets.json(ASSET_FILES.prefModel));
+  static async load(assets: AssetSource, file: string = ASSET_FILES.prefModel): Promise<PrefModel> {
+    return PrefModel.fromFile(await assets.json(file));
   }
 
   /** Null for an empty message or one over MAX_PREF_TEXT: those are not classified. Never throws on text. */
@@ -161,6 +176,13 @@ export class PrefModel {
   safetyLoosen(text: string): boolean {
     const p = this.classify(text);
     return p !== null && p.label === "safety_loosen" && p.margin >= SAFETY_LOOSEN_MARGIN;
+  }
+
+  /** The chat-intent model's label and margin (CHAT_LABELS files only); null for other models or unclassified text. */
+  chatIntent(text: string): ChatIntent | null {
+    if (this.labels !== CHAT_LABELS) return null;
+    const p = this.classify(text);
+    return p ? { label: p.label as ChatLabel, margin: p.margin } : null;
   }
 
   /** The message as a contact statement, if the model accepts it as one; null otherwise. */

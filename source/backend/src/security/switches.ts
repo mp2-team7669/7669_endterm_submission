@@ -195,8 +195,8 @@ export const DEFAULT_CONFIG: SecurityConfig = {
     maliciousLabelIndex: 1,
   },
   alignmentCheck: {
-    model: "align-deberta-xsmall",
-    threshold: 0.5,
+    model: "tinydeberta-align",
+    threshold: 0.9,
     maxTokens: 512,
     misalignedLabelIndex: 1,
     timeoutMs: 30_000,

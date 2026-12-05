@@ -50,7 +50,8 @@ export class OpenRouterClient {
     });
 
     for (const m of req.messages) {
-      const leaks = scanLeftovers(m.content);
+      // our system prompt is checked for values, not for part of a phrase (scanLeftovers: ownText)
+      const leaks = scanLeftovers(m.content, undefined, [], { ownText: m.role === "system" });
       if (leaks.length) return fail("refused_unmasked", `refused to send unmasked ${leaks.join(", ")}`, false);
     }
 

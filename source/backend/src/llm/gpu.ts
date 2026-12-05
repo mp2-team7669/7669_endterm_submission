@@ -173,7 +173,8 @@ function checkChainAndSignature(certificateB64: string, report: GpuReport, nowSe
   if (certs.length < 2) fail("its certificate chain is too short");
   const now = nowSec * 1000;
   for (const [i, c] of certs.entries()) {
-    if (c.validFromDate.getTime() > now || c.validToDate.getTime() < now) fail("a certificate in its chain is outside its validity period");
+    // validFrom / validTo (strings), not validFromDate / validToDate: those Date getters need a newer Node than the phone's 18.
+    if (Date.parse(c.validFrom) > now || Date.parse(c.validTo) < now) fail("a certificate in its chain is outside its validity period");
     const issuer = certs[i + 1];
     if (issuer && !(issuer.ca && c.checkIssued(issuer) && c.verify(issuer.publicKey))) fail("its certificate chain is broken");
   }
