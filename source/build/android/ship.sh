@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The signed Android release: build-scripts/android/README.md has each step and what it needs.
-#   build-scripts/android/ship.sh   →   dist/android/paws-release-signed.apk
+# The signed Android release: build/android/README.md has each step and what it needs.
+#   build/android/ship.sh   →   dist/android/paws-release-signed.apk
 set -euo pipefail
 
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK (README step 1).}"

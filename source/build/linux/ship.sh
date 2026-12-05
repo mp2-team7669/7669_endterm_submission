@@ -4,14 +4,14 @@
 # ship-devtools: dev tools kept, no PR badge) held to one job and a memory cap so it finishes on a laptop with ~8 GB of
 # RAM, then the Linux packages (package.mjs). Close heavy apps (VS Code, browsers) before running it.
 #
-# One-time setup on the build machine (docs/shipping-linux.md):
+# One-time setup on the build machine:
 #   sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential curl
 #   pnpm bootstrap:app && pnpm doctor
 #   pnpm harness models pull docreader && pnpm harness models pull guard && pnpm harness models pull judge
 #   pnpm --filter @paws/core build:routstr        # needs PAWS_ROUTSTR_URL / _PUBKEY in .env.local
 #
-# Usage, from anywhere:  build-scripts/linux/ship.sh
-#   PAWS_BUILD_MEM=4500M build-scripts/linux/ship.sh     # another memory cap (default 6G)
+# Usage, from anywhere:  build/linux/ship.sh
+#   PAWS_BUILD_MEM=4500M build/linux/ship.sh     # another memory cap (default 6G)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -40,7 +40,7 @@ echo "==> 3/4 check the bundle (pinned reader files, sandboxed reader, packaged 
 node scripts/bundle-docreader.mjs --check
 
 echo "==> 4/4 the zip to send and the .tar.gz"
-node "$root/build-scripts/linux/package.mjs"
+node "$root/build/linux/package.mjs"
 
 out="frontend/src-tauri/target/release/bundle"
 echo

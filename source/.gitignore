@@ -84,6 +84,6 @@ docs/cli
 docs/final-policy-checks.md
 
 docs/architecture/evaluation
-# Android signing keys: never in the repo (build-scripts/android/README.md)
+# Android signing keys: never in the repo (build/android/README.md)
 *.jks
 *.keystore

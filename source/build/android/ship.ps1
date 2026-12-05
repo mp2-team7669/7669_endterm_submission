@@ -1,9 +1,9 @@
-# The signed Android release on Windows: build-scripts/android/README.md has each step and what it needs.
-#   powershell -ExecutionPolicy Bypass -File build-scripts\android\ship.ps1   →   dist\android\paws-release-signed.apk
+# The signed Android release on Windows: build/android/README.md has each step and what it needs.
+#   powershell -ExecutionPolicy Bypass -File build\android\ship.ps1   →   dist\android\paws-release-signed.apk
 $ErrorActionPreference = "Stop"
 
 foreach ($name in "ANDROID_HOME", "NDK_HOME") {
-  if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Set $name (build-scripts\android\README.md, step 1)." }
+  if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Set $name (build\android\README.md, step 1)." }
 }
 # The key (README step 2): PAWS_ANDROID_KEYSTORE and PAWS_ANDROID_KEY_ALIAS for a release key; unset, this machine's
 # Android debug key, which signed the builds testers have now, so this build installs over them.

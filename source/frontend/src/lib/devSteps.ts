@@ -1,4 +1,4 @@
-/** A shipped test build (PAWS_SHIP=1: build-scripts/linux/ship.sh): it keeps the dev tools and hides the PR badge. */
+/** A shipped test build (PAWS_SHIP=1: build/linux/ship.sh): it keeps the dev tools and hides the PR badge. */
 export const SHIP = Boolean(import.meta.env.VITE_PAWS_SHIP);
 
 /** Settings → Dev tools, the paused turn's trace and the webview inspector: dev builds and shipped test builds. */

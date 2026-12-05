@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Linux only, after a .deb build (build-scripts/linux/ship.sh runs it): what goes to a tester (goal 261201-linux-ship).
+// Linux only, after a .deb build (build/linux/ship.sh runs it): what goes to a tester (goal 261201-linux-ship).
 //
-//   node build-scripts/linux/package.mjs          the zip (the .deb, "Install PAWS.sh", SHA256SUMS, README.txt and the
+//   node build/linux/package.mjs          the zip (the .deb, "Install PAWS.sh", SHA256SUMS, README.txt and the
 //                                                 test invoices) and the .tar.gz for Linux without apt
-//   node build-scripts/linux/package.mjs --tar    only the .tar.gz
+//   node build/linux/package.mjs --tar    only the .tar.gz
 //
 // The texts that go inside are in templates/ (__DEB__, __HASH__ and __VERSION__ are filled in here).
 // Uses only Node built-ins.

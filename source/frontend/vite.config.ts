@@ -11,7 +11,7 @@ const mobile = ["android", "ios"].includes(process.env.TAURI_ENV_PLATFORM ?? "")
 // https://vite.dev/config/
 export default defineConfig({
   // Phone builds: code that reaches desktop-only features (the chat and its agent worker) checks this flag.
-  // Shipped test builds (PAWS_SHIP=1: build-scripts/linux/ship.sh, or `PAWS_SHIP=1 pnpm bundle`): keep the dev tools, hide the PR badge.
+  // Shipped test builds (PAWS_SHIP=1: build/linux/ship.sh, or `PAWS_SHIP=1 pnpm bundle`): keep the dev tools, hide the PR badge.
   define: { "import.meta.env.VITE_PAWS_PHONE": JSON.stringify(mobile ? "1" : ""), "import.meta.env.VITE_PAWS_SHIP": JSON.stringify(process.env.PAWS_SHIP === "1" ? "1" : "") },
   plugins: [
     react(),

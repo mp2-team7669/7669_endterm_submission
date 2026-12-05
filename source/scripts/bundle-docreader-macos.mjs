@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the Apple Silicon tester installer. See build-scripts/macos/BUILD.md.
+// Builds the Apple Silicon tester installer. See build/macos/BUILD.md.
 //
 // Run without arguments to stage inputs, build and sign PAWS.app, create the DMG, and check the bundle.
 // Use --stage, --sign-macos, --dmg-macos, or --check to run an individual packaging step.
